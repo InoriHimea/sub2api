@@ -26,6 +26,12 @@ const (
 	RunModeSimple   = "simple"
 )
 
+// DefaultOverloadCooldownMinutes is the default account pause after upstream 529.
+const DefaultOverloadCooldownMinutes = 2
+
+// DefaultOpenAIOAuth429RetryWindowSeconds bounds retries for a transient 429.
+const DefaultOpenAIOAuth429RetryWindowSeconds = 30
+
 // 使用量记录队列溢出策略
 const (
 	UsageRecordOverflowPolicyDrop   = "drop"
@@ -1794,8 +1800,9 @@ type DefaultConfig struct {
 }
 
 type RateLimitConfig struct {
-	OverloadCooldownMinutes int `mapstructure:"overload_cooldown_minutes"`  // 529过载冷却时间(分钟)
-	OAuth401CooldownMinutes int `mapstructure:"oauth_401_cooldown_minutes"` // OAuth 401临时不可调度冷却(分钟)
+	OverloadCooldownMinutes         int `mapstructure:"overload_cooldown_minutes"` // 529过载冷却时间(分钟)
+	OAuth401CooldownMinutes         int `mapstructure:"oauth_401_cooldown_minutes"` // OAuth 401临时不可调度冷却(分钟)
+	OpenAIOAuth429RetryWindowSeconds int `mapstructure:"openai_oauth_429_retry_window_seconds"`
 }
 
 // APIKeyAuthCacheConfig API Key 认证缓存配置
@@ -2437,8 +2444,9 @@ func setDefaults() {
 	viper.SetDefault("default.rate_multiplier", 1.0)
 
 	// RateLimit
-	viper.SetDefault("rate_limit.overload_cooldown_minutes", 10)
+	viper.SetDefault("rate_limit.overload_cooldown_minutes", DefaultOverloadCooldownMinutes)
 	viper.SetDefault("rate_limit.oauth_401_cooldown_minutes", 10)
+	viper.SetDefault("rate_limit.openai_oauth_429_retry_window_seconds", DefaultOpenAIOAuth429RetryWindowSeconds)
 
 	// Pricing - 从 model-price-repo main 分支同步模型定价和上下文窗口数据
 	viper.SetDefault("pricing.remote_url", "https://raw.githubusercontent.com/Wei-Shaw/model-price-repo/main/model_prices_and_context_window.json")
@@ -2819,6 +2827,9 @@ func setEnvReachableDefaults() {
 func (c *Config) Validate() error {
 	if c.Gateway.MinOutputTokens < 16 {
 		return fmt.Errorf("gateway.min_output_tokens must be at least 16")
+	}
+	if seconds := c.RateLimit.OpenAIOAuth429RetryWindowSeconds; seconds < 5 || seconds > 120 {
+		return fmt.Errorf("rate_limit.openai_oauth_429_retry_window_seconds must be between 5 and 120")
 	}
 	forwardedClientIPHeaders, err := NormalizeForwardedClientIPHeaders(c.Security.ForwardedClientIPHeaders)
 	if err != nil {

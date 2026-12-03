@@ -64,7 +64,7 @@ func TestGetOverloadCooldownSettings_DefaultsWhenNotSet(t *testing.T) {
 	settings, err := svc.GetOverloadCooldownSettings(context.Background())
 	require.NoError(t, err)
 	require.True(t, settings.Enabled)
-	require.Equal(t, 10, settings.CooldownMinutes)
+	require.Equal(t, 2, settings.CooldownMinutes)
 }
 
 func TestGetOverloadCooldownSettings_ReadsFromDB(t *testing.T) {
@@ -109,7 +109,7 @@ func TestGetOverloadCooldownSettings_InvalidJSON_ReturnsDefaults(t *testing.T) {
 	settings, err := svc.GetOverloadCooldownSettings(context.Background())
 	require.NoError(t, err)
 	require.True(t, settings.Enabled)
-	require.Equal(t, 10, settings.CooldownMinutes)
+	require.Equal(t, 2, settings.CooldownMinutes)
 }
 
 func TestGetOverloadCooldownSettings_EmptyValue_ReturnsDefaults(t *testing.T) {
@@ -120,7 +120,7 @@ func TestGetOverloadCooldownSettings_EmptyValue_ReturnsDefaults(t *testing.T) {
 	settings, err := svc.GetOverloadCooldownSettings(context.Background())
 	require.NoError(t, err)
 	require.True(t, settings.Enabled)
-	require.Equal(t, 10, settings.CooldownMinutes)
+	require.Equal(t, 2, settings.CooldownMinutes)
 }
 
 // ===========================================================================
@@ -166,7 +166,7 @@ func TestSetOverloadCooldownSettings_DisabledNormalizesOutOfRange(t *testing.T) 
 	repo := newMockSettingRepo()
 	svc := NewSettingService(repo, &config.Config{})
 
-	// enabled=false + cooldown_minutes=0 应该保存成功，值被归一化为10
+	// enabled=false + cooldown_minutes=0 应该保存成功，值被归一化为默认值。
 	err := svc.SetOverloadCooldownSettings(context.Background(), &OverloadCooldownSettings{
 		Enabled: false, CooldownMinutes: 0,
 	})
@@ -176,7 +176,7 @@ func TestSetOverloadCooldownSettings_DisabledNormalizesOutOfRange(t *testing.T) 
 	settings, err := svc.GetOverloadCooldownSettings(context.Background())
 	require.NoError(t, err)
 	require.False(t, settings.Enabled)
-	require.Equal(t, 10, settings.CooldownMinutes, "should be normalized to default")
+	require.Equal(t, 2, settings.CooldownMinutes, "should be normalized to default")
 }
 
 func TestSetOverloadCooldownSettings_AcceptsBoundaries(t *testing.T) {
@@ -244,7 +244,7 @@ func TestHandle529_NilSettingService_FallsBackToConfig(t *testing.T) {
 	require.WithinDuration(t, before.Add(20*time.Minute), accountRepo.lastOverloadEnd, 2*time.Second)
 }
 
-func TestHandle529_NilSettingService_ZeroConfig_DefaultsTen(t *testing.T) {
+func TestHandle529_NilSettingService_ZeroConfig_DefaultsTwoMinutes(t *testing.T) {
 	accountRepo := &overloadAccountRepoStub{}
 	svc := NewRateLimitService(accountRepo, nil, &config.Config{}, nil, nil)
 
@@ -253,7 +253,7 @@ func TestHandle529_NilSettingService_ZeroConfig_DefaultsTen(t *testing.T) {
 	svc.handle529(context.Background(), account)
 
 	require.Equal(t, 1, accountRepo.overloadCalls)
-	require.WithinDuration(t, before.Add(10*time.Minute), accountRepo.lastOverloadEnd, 2*time.Second)
+	require.WithinDuration(t, before.Add(2*time.Minute), accountRepo.lastOverloadEnd, 2*time.Second)
 }
 
 func TestHandle529_DBReadError_FallsBackToConfig(t *testing.T) {
@@ -340,7 +340,7 @@ func TestHandleUpstreamError_529CustomCodeDisablesInsteadOfOverloadCooldown(t *t
 func TestDefaultOverloadCooldownSettings(t *testing.T) {
 	d := DefaultOverloadCooldownSettings()
 	require.True(t, d.Enabled)
-	require.Equal(t, 10, d.CooldownMinutes)
+	require.Equal(t, 2, d.CooldownMinutes)
 }
 
 func TestOverloadCooldownSettings_JSONRoundTrip(t *testing.T) {

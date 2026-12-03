@@ -1,6 +1,10 @@
 package service
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
+)
 
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
@@ -610,11 +614,11 @@ func DefaultOpenAIAPIKeyHealthBreakerSettings() *OpenAIAPIKeyHealthBreakerSettin
 	}
 }
 
-// DefaultOverloadCooldownSettings 返回默认的过载冷却配置（启用，10分钟）
+// DefaultOverloadCooldownSettings 返回默认启用的过载冷却配置。
 func DefaultOverloadCooldownSettings() *OverloadCooldownSettings {
 	return &OverloadCooldownSettings{
 		Enabled:         true,
-		CooldownMinutes: 10,
+		CooldownMinutes: config.DefaultOverloadCooldownMinutes,
 	}
 }
 

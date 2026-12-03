@@ -2075,7 +2075,7 @@ func (s *RateLimitService) handle529(ctx context.Context, account *Account) {
 	if settings == nil {
 		cooldown := s.cfg.RateLimit.OverloadCooldownMinutes
 		if cooldown <= 0 {
-			cooldown = 10
+			cooldown = config.DefaultOverloadCooldownMinutes
 		}
 		settings = &OverloadCooldownSettings{Enabled: true, CooldownMinutes: cooldown}
 	}
@@ -2087,7 +2087,7 @@ func (s *RateLimitService) handle529(ctx context.Context, account *Account) {
 
 	cooldownMinutes := settings.CooldownMinutes
 	if cooldownMinutes <= 0 {
-		cooldownMinutes = 10
+		cooldownMinutes = config.DefaultOverloadCooldownMinutes
 	}
 
 	until := time.Now().Add(time.Duration(cooldownMinutes) * time.Minute)

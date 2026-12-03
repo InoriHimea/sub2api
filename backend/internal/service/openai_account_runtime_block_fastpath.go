@@ -7,12 +7,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
 )
 
 const (
 	openAIAccountStateUpdateTimeout       = 5 * time.Second
 	openAIOAuth429FallbackCooldown        = 5 * time.Second
-	openAIOAuth429RetryWindow             = 2 * time.Minute
 	openAIOAuth429RetryDelay              = 500 * time.Millisecond
 	openAIOAuth429MaxRetryDelay           = 8 * time.Second
 	openAIOAuth429MaxAccountAttempts      = 3
@@ -291,6 +292,13 @@ func (s *OpenAIGatewayService) ShouldRetryOpenAIOAuth429(account *Account, heade
 	return s.openAIOAuth429RetryWindowActive(account)
 }
 
+func (s *OpenAIGatewayService) openAIOAuth429RetryWindow() time.Duration {
+	if s.cfg != nil && s.cfg.RateLimit.OpenAIOAuth429RetryWindowSeconds > 0 {
+		return time.Duration(s.cfg.RateLimit.OpenAIOAuth429RetryWindowSeconds) * time.Second
+	}
+	return config.DefaultOpenAIOAuth429RetryWindowSeconds * time.Second
+}
+
 func (s *OpenAIGatewayService) openAIOAuth429RetryWindowActive(account *Account) bool {
 	if s == nil || !isOpenAIOAuthAccount(account) || account.IsShadow() {
 		return false
@@ -302,7 +310,7 @@ func (s *OpenAIGatewayService) openAIOAuth429RetryWindowActive(account *Account)
 		s.openaiOAuth429RetryStartedAt.Store(account.ID, now)
 		startedAt = now
 	}
-	return now.Before(startedAt.Add(openAIOAuth429RetryWindow))
+	return now.Before(startedAt.Add(s.openAIOAuth429RetryWindow()))
 }
 
 func (s *OpenAIGatewayService) openAIOAuth429RetryDeadline(account *Account) time.Time {
@@ -317,7 +325,7 @@ func (s *OpenAIGatewayService) openAIOAuth429RetryDeadline(account *Account) tim
 	if !ok {
 		return time.Time{}
 	}
-	return startedAt.Add(openAIOAuth429RetryWindow)
+	return startedAt.Add(s.openAIOAuth429RetryWindow())
 }
 
 func openAIOAuth429SameAccountRetryDelay(headers http.Header, deadline time.Time) time.Duration {

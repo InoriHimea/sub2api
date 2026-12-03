@@ -9180,7 +9180,7 @@ const overloadCooldownLoading = ref(true);
 const overloadCooldownSaving = ref(false);
 const overloadCooldownForm = reactive({
   enabled: true,
-  cooldown_minutes: 10,
+  cooldown_minutes: 2,
 });
 
 // Rate Limit Cooldown (429) 状态

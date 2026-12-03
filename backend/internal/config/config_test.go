@@ -132,6 +132,39 @@ func TestLoadMinOutputTokensFromEnv(t *testing.T) {
 	require.Equal(t, 16, cfg.Gateway.MinOutputTokens)
 }
 
+func TestLoadOpenAIOAuth429RetryWindow(t *testing.T) {
+	const key = "RATE_LIMIT_OPENAI_OAUTH_429_RETRY_WINDOW_SECONDS"
+	t.Run("not configured", func(t *testing.T) {
+		resetViperWithJWTSecret(t)
+		t.Setenv(key, "")
+		cfg, err := Load()
+		require.NoError(t, err)
+		require.Equal(t, 30, cfg.RateLimit.OpenAIOAuth429RetryWindowSeconds)
+	})
+	t.Run("config file and environment precedence", func(t *testing.T) {
+		resetViperWithJWTSecret(t)
+		t.Setenv(key, "")
+		configFile := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(configFile, []byte("rate_limit:\n  openai_oauth_429_retry_window_seconds: 5\n"), 0600))
+		t.Setenv("CONFIG_FILE", configFile)
+		cfg, err := Load()
+		require.NoError(t, err)
+		require.Equal(t, 5, cfg.RateLimit.OpenAIOAuth429RetryWindowSeconds)
+		t.Setenv(key, "120")
+		cfg, err = Load()
+		require.NoError(t, err)
+		require.Equal(t, 120, cfg.RateLimit.OpenAIOAuth429RetryWindowSeconds)
+	})
+	for _, value := range []string{"0", "4", "121"} {
+		t.Run("rejects "+value, func(t *testing.T) {
+			resetViperWithJWTSecret(t)
+			t.Setenv(key, value)
+			_, err := Load()
+			require.ErrorContains(t, err, "rate_limit.openai_oauth_429_retry_window_seconds must be between 5 and 120")
+		})
+	}
+}
+
 func TestLoadGeminiSameAccountRetries(t *testing.T) {
 	resetViperWithJWTSecret(t)
 	cfg, err := Load()

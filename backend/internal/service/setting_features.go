@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
@@ -716,7 +717,7 @@ func (s *SettingService) SetOverloadCooldownSettings(ctx context.Context, settin
 		if settings.Enabled {
 			return fmt.Errorf("cooldown_minutes must be between 1-120")
 		}
-		settings.CooldownMinutes = 10 // 禁用状态下归一化为默认值
+		settings.CooldownMinutes = config.DefaultOverloadCooldownMinutes
 	}
 
 	data, err := json.Marshal(settings)
