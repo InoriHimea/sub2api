@@ -4,10 +4,10 @@
   "upstream": {
     "repository": "https://github.com/Wei-Shaw/sub2api.git",
     "branch": "main",
-    "intake_commit": "6b4b37db43443b5e88e424fe3c69602cc3810dfb",
-    "intake_date": "2026-11-09",
-    "nearest_release": "v0.2.20",
-    "commits_after_release": 1,
+    "intake_commit": "4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5",
+    "intake_date": "2026-12-04",
+    "nearest_release": "v0.2.27",
+    "commits_after_release": 0,
     "history": "complete, non-shallow"
   },
   "origin": {
@@ -23,8 +23,8 @@
     "upstream_anchor_branch": "upstream-main",
     "downstream_branch": "main",
     "automatic_sync_enabled": false,
-    "github_actions_enabled": false,
+    "github_actions_enabled": true,
     "automatic_deployment_enabled": false
   },
-  "go_version": "1.27.3"
+  "go_version": "1.27.4"
 }

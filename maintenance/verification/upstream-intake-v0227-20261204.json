@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "task": "SYNC-01 upstream v0.2.27 intake + ERR-429-529/GROUP-FAIL-01 quota-429 completeness verification",
+  "date_utc": "2026-12-04",
+  "worktree": "F:/VsCodeProject/sub2api",
+  "upstream": {
+    "repository": "https://github.com/Wei-Shaw/sub2api.git",
+    "latest_tag": "v0.2.27",
+    "tag_commit": "4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5",
+    "tag_date": "2026-12-02T16:28:42+08:00",
+    "previous_fork_intake": "v0.2.23 (5af9afb588c4b014b3df9db7d4073af1f8ae01b6) via PR#1",
+    "range_commits": 363,
+    "range_files": 536,
+    "sql_migrations_in_range": 0,
+    "go_toolchain": "1.27.4 (GOTOOLCHAIN=auto, goproxy.cn)"
+  },
+  "ancestry_reconnection": {
+    "problem": "PR#5 (67bf4862a, fork tag v0.2.24) imported upstream v0.2.24 as squash b6081cf1e with single parent dc26ea1d8f; merge-base(origin/main, v0.2.27) was v0.2.23",
+    "faithfulness_check": "all 190 upstream-changed files v0.2.23->v0.2.24 present in fork tree; zero gaps (blob-level ls-tree comparison)",
+    "reconnect_commit": "e0245ba00 (git merge -s ours --no-ff v0.2.24; tree delta vs parent1 = 0)",
+    "merge_commit": "ebff62ddd (parents e0245ba00 + 4f41f253f; merge base v0.2.24)"
+  },
+  "fork_line_commits": {
+    "err_429_529_binding": "1d4cc8cd5 (13 files; was uncommitted in worktree since 2026-11-23; config+service targeted tests re-verified before commit)",
+    "origin_main_merge": "1ee21c89e (zero conflicts; local main was 0 ahead / 3 behind origin/main 67bf4862a)"
+  },
+  "merge_conflicts_resolved": [
+    {"file": ".github/workflows/release.yml", "resolution": "kept fork dry_run default true (SYNC-01 policy); accepted upstream allow_version_mismatch input (consumed by merged release_matrix.py; expected_sha gates unchanged); EOF blank line taken from upstream"},
+    {"file": ".github/release-tools/README.md", "resolution": "upstream wording; fork VERSION-sync note obsolete (upstream v0.2.27 replaced auto-sync with reject+explicit flag; no automatic VERSION commit/push remains, FORK.md policy line preserved)"},
+    {"file": "backend/internal/config/config_test.go", "resolution": "kept both fork TestLoadOpenAIOAuth429RetryWindow and upstream TestLoadAntigravityGeminiOmitIncludeThoughtsFromEnv"},
+    {"file": "backend/internal/service/gateway_thinking_filter_precheck_test.go", "resolution": "took upstream child-process-isolated AllocsPerRun test; supersedes fork deletion that worked around in-process flakiness (FORK.md upstream-equivalence rule)"},
+    {"file": "deploy/.env.example", "resolution": "kept fork OBS-01 sampling lines; took upstream updated transport-cooldown comment (30s network / 10min proxy credentials matches merged code)"}
+  ],
+  "post_merge_regressions_fixed": [
+    {"issue": "upstream v0.2.27 removed copyFailoverRetryAfter/isSafeRetryAfter with its own call sites; fork GROUP-FAIL-01 call sites (gateway_handler.go, gemini_v1beta_handler.go) left undefined -> handler build failure", "fix": "restored both functions into fork-owned backend/internal/handler/upstream_failure_selection.go"},
+    {"issue": "OBS-01 beginOpenAIHTTPAttempt returns request.WithContext copy; upstream v0.2.27 reset-retry guard inspects original request GetBody; one-shot body consumption hidden -> non-replayable body replayed (upstream test TestOpenAIForwardDoesNotRetryConnectionResetWhenBodyIsNotReplayable)", "fix": "doOpenAIUpstream propagates GetBody loss from dispatched copy back to original request (no-op in production; restores upstream contract)"},
+    {"issue": "upstream v0.2.27 forwards Retry-After for explicit 429 only (#8560/#8938); fork contract requires retryable 503/529 to keep selected Retry-After (TestRepresentativeFailureProtocolResponses); upstream images-balance test requires no Retry-After on 502->402 billing mapping", "fix": "hybrid in 4 renderers: applyRateLimitRetryAfter (upstream 429 parser/clamp) + copyFailoverRetryAfter for 503/529 excluding capacity-shed; documented in FORK.md"},
+    {"issue": "upstream v0.2.27 new TestAlphaSearchBadRequestFailover expects latest equal-ranked rejection body; fork selectRepresentativeFailure keeps first on equal rank", "fix": "alpha-search tail tie-break >= (latest equal-ranked wins; 429 still outranks 503; terminal errors return earlier via ShouldRetryNextAccount); global selectRepresentativeFailure unchanged"},
+    {"issue": "pre-existing fork gap (not merge regression): HOUR-01/ADMKEY-01 added catalog permissions usage.hourly.read / users.api_keys.create on 11-06/07 without locale labels; upstream AdminAccessKeysSettings.i18n.spec.ts red since then (not in critical vitest list)", "fix": "en/zh adminAccessKeys.ts added users_dapi_ukeys_dcreate + usage_dhourly_dread (spec key mapping escapes '_'->'_u' before '.'->'_d'); spec 4/4 green"}
+  ],
+  "gates": {
+    "frontend": {
+      "method": "git archive HEAD frontend docs/legal -> D:/dev-cache/sub2api-v0227-frontend (NTFS, pnpm-store drive); pnpm install --frozen-lockfile --prefer-offline (3 missing tarballs via Nexus npm-group); lockfile unchanged",
+      "typecheck": "vue-tsc --noEmit clean",
+      "production_build": "vite build ok (2m10s)",
+      "settings_view_spec": "43/43",
+      "admin_access_keys_i18n_spec": "4/4 after label fix",
+      "full_suite": "394/394 files, 3269/3269 tests, exit 0 (first run 3264/3265: selectAllResults flake under parallel CPU contention, isolated rerun 5/5; i18n file-level ENOENT was copy-layout gap, fixed by including backend/internal/pkg/adminaccess/catalog.go)"
+    },
+    "backend_unit_suite_final": "exit 0; 31560 pass events; 61 packages ok, 50 skipped (no test files / build constraints), 0 failures; command: go test -json -tags=unit -count=1 -p 1 ./... -timeout=1500s; handler package ok 65.4s; raw log %TEMP%/sub2api-v0227-unit-final2.jsonl",
+    "integration_e2e_compile": "go test -tags='integration e2e' -run '^$' ./... builds all test binaries; repository TestMain requires docker at runtime (CI=true fails fast; CI= ok) - owned PG/Redis/docker fixtures remain a release-qualification gate on CI agents",
+    "python_ci_equivalents": {
+      "workflows_yaml": "release.yml / fork-release.yml / backend-ci.yml parse OK",
+      "release_tools": "9/13 pass; 3 errors = bash release-images.sh requires docker (absent on this Windows host); 1 failure = POSIX exec-mode bits not preserved on Windows (test name: linux_context)",
+      "scripts_ci": "66/68 pass, 16 skipped; 2 errors = import pwd (POSIX-only module) in remote_deploy.py/import_release.py on Windows",
+      "classification": "known Windows limitations per SYNC-01 ledger; CI ubuntu is the authoritative gate; not merge regressions"
+    }
+  },
+  "quota_429_verification": {
+    "question": "is the quota-exhausted -> 429 (not 503) fix complete",
+    "group_fail_01": "committed ba1802fe2 (2026-11-16); ancestor of deployed fork v0.2.23-2 (d9e9965df) and v0.2.24 (67bf4862a); survives v0.2.27 merge (upstream did not touch account_pool_cooldown.go / failover_loop.go / upstream_failure_selection.go / ratelimit_service.go / fastpath in v0.2.24..v0.2.27)",
+    "err_429_529": "was implemented but uncommitted since 2026-11-23; bound to 1d4cc8cd5 this session; 429 transient window default 30s (5-120 validated), 529 default cooldown 2m, saved admin values keep precedence; confirmed quota exhaustion still uses reset rules (handle429 -> calculateOpenAI429ResetTime -> SetRateLimited)",
+    "error_types": "ErrAPIKeyQuotaExhausted and ErrUserPlatform{Daily,Weekly,Monthly}QuotaExhausted are upstream-native infraerrors.TooManyRequests -> HTTP 429 (api_key_service.go, billing_cache_service.go)",
+    "representative_selection": "upstreamFailureRank: 429=3 > 503/529=2 > other=1 > credential=0; selectRepresentativeFailure picks higher rank regardless of account order; cooldown cache accepts only 503/429, 429 upgrade does not slide expiry, entry requires whole-pool failure evidence",
+    "contract_tests": ["TestGroupFailureHTTPContract", "TestGroupFailureCooldownHTTPContract", "TestRepresentativeFailureProtocolResponses", "TestRepresentativeFailureTerminalErrorWins", "TestRepresentativeFailurePreservesPassthroughBodyAndHeaders", "TestAccountPoolCooldownExpiryIsolationAndStatus", "TestAccountPoolCooldownRequiresWholePoolFailures", "TestAccountPoolEvidenceExcludesProfitVetoesAndTerminalErrors", "TestForwardAlphaSearchSetupToken429CarriesSameAccountRetryWindow", "TestOpenAIGatewayServiceForwardImages_OAuth429CarriesSameAccountRetryWindow", "TestOpenAIForwardDoesNotRetryConnectionResetWhenBodyIsNotReplayable", "TestAlphaSearchBadRequestFailover", "TestOpenAIImagesBalanceExhaustionPreservesMachineReadableCause"],
+    "test_results": "all listed contract tests pass in the final full unit suite (31560 pass events, 0 fail); TestGroupFailureHTTPContract rate_limit_first/middle/last confirm 429-over-503 independent of account order; loopback cooldown 429/503 contracts green; 640 Quota-named pass events; 529 cooldown policy tests green"
+  },
+  "boundaries_observed": "no tag, no deployment, no production contact, no credential consumption, no model requests; other sessions' uncommitted bamboo/maintenance/ledger files left untouched; upstream fetched only via upstream remote",
+  "remaining_release_gates": ["main CI green on GitHub after push", "owned PG/Redis + docker integration qualification (CI agent)", "release tag approval (RELEASE-01)", "Bamboo native approval + gateway3 then sub2api3 windows (CD-05)", "verify effective 429/529 settings per target without overwriting saved values"]
+}
