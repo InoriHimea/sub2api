@@ -198,6 +198,10 @@ export default {
       "label": "读取全站用户资料（含联系方式）",
       "category": "用户"
     },
+    "users_dapi_ukeys_dcreate": {
+      "label": "为任意用户创建 API key（返回凭据）",
+      "category": "用户"
+    },
     "users_dbalance_dread": {
       "label": "读取全站用户余额及流水",
       "category": "财务"
@@ -220,6 +224,10 @@ export default {
     },
     "usage_dread": {
       "label": "读取全站用量明细及用户用量",
+      "category": "报表"
+    },
+    "usage_dhourly_dread": {
+      "label": "读取全站小时聚合（不含用户明细）",
       "category": "报表"
     },
     "payment_dread": {

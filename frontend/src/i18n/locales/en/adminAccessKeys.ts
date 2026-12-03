@@ -198,6 +198,10 @@ export default {
       "label": "Read all user profiles (including contact details)",
       "category": "Users"
     },
+    "users_dapi_ukeys_dcreate": {
+      "label": "Create API keys for any user (returns credentials)",
+      "category": "Users"
+    },
     "users_dbalance_dread": {
       "label": "Read all user balances and transaction history",
       "category": "Finance"
@@ -220,6 +224,10 @@ export default {
     },
     "usage_dread": {
       "label": "Read site-wide usage details and user usage",
+      "category": "Reports"
+    },
+    "usage_dhourly_dread": {
+      "label": "Read site-wide hourly aggregates (no user details)",
       "category": "Reports"
     },
     "payment_dread": {

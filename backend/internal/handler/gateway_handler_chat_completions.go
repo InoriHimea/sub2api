@@ -435,6 +435,9 @@ func (h *GatewayHandler) handleCCFailoverExhausted(c *gin.Context, lastErr *serv
 	}
 	if lastErr != nil {
 		applyRateLimitRetryAfter(c, lastErr, h.cfg)
+		if (lastErr.StatusCode == http.StatusServiceUnavailable || lastErr.StatusCode == 529) && !lastErr.IsOpenAICapacityShed() {
+			copyFailoverRetryAfter(c, lastErr.ResponseHeaders)
+		}
 	}
 	if lastErr != nil && lastErr.IsCredentialFailure() {
 		status, message := credentialFailoverClientResponse(lastErr)

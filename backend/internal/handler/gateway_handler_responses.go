@@ -420,6 +420,9 @@ func (h *GatewayHandler) responsesErrorResponse(c *gin.Context, status int, code
 func (h *GatewayHandler) handleResponsesFailoverExhausted(c *gin.Context, lastErr *service.UpstreamFailoverError, streamStarted bool) {
 	if lastErr != nil {
 		applyRateLimitRetryAfter(c, lastErr, h.cfg)
+		if (lastErr.StatusCode == http.StatusServiceUnavailable || lastErr.StatusCode == 529) && !lastErr.IsOpenAICapacityShed() {
+			copyFailoverRetryAfter(c, lastErr.ResponseHeaders)
+		}
 	}
 	statusCode := http.StatusBadGateway
 	if lastErr != nil && lastErr.StatusCode > 0 {

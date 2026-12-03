@@ -1676,6 +1676,9 @@ func (h *OpenAIGatewayHandler) anthropicStreamingAwareError(c *gin.Context, stat
 func (h *OpenAIGatewayHandler) handleAnthropicFailoverExhausted(c *gin.Context, failoverErr *service.UpstreamFailoverError, streamStarted bool) {
 	if failoverErr != nil {
 		applyRateLimitRetryAfter(c, failoverErr, h.cfg)
+		if (failoverErr.StatusCode == http.StatusServiceUnavailable || failoverErr.StatusCode == 529) && !failoverErr.IsOpenAICapacityShed() {
+			copyFailoverRetryAfter(c, failoverErr.ResponseHeaders)
+		}
 	}
 	if failoverErr != nil && failoverErr.IsCredentialFailure() {
 		status, message := credentialFailoverClientResponse(failoverErr)
@@ -3712,6 +3715,12 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 		return
 	}
 	applyRateLimitRetryAfter(c, failoverErr, h.cfg)
+	if (failoverErr.StatusCode == http.StatusServiceUnavailable || failoverErr.StatusCode == 529) && !failoverErr.IsOpenAICapacityShed() {
+		// Fork contract (FORK.md): retryable 503/529 failures keep the selected
+		// upstream Retry-After; upstream v0.2.27 forwards it for explicit 429s
+		// only and excludes capacity-shed/billing mappings (#8560, #8938).
+		copyFailoverRetryAfter(c, failoverErr.ResponseHeaders)
+	}
 	if failoverErr.IsOpenAIRequestBodyTooLarge() {
 		// An operator-configured passthrough rule wins over the built-in body
 		// limit mapping below. Failover on 413 exists because different

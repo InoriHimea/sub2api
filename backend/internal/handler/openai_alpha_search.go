@@ -269,7 +269,12 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 		h.gatewayService.RecordOpenAIAccountSwitch()
 		failedAccountIDs[account.ID] = struct{}{}
 		recordAccountPoolFailure(&upstreamFailedAccountIDs, account.ID, failoverErr)
-		lastFailoverErr = selectRepresentativeFailure(lastFailoverErr, failoverErr)
+		// Upstream v0.2.27's alpha-search contract surfaces the latest equal-ranked
+		// rejection; higher-ranked failures (429 over 503) still win. Terminal
+		// errors never reach here: they return above via ShouldRetryNextAccount.
+		if lastFailoverErr == nil || upstreamFailureRank(failoverErr) >= upstreamFailureRank(lastFailoverErr) {
+			lastFailoverErr = failoverErr
+		}
 		if switchCount >= h.maxAccountSwitches {
 			h.handleFailoverExhausted(c, lastFailoverErr, false)
 			return
