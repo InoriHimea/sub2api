@@ -196,6 +196,28 @@
   "not_done_and_why": {
     "no_upstream_merge": "208 upstream commits conflict with the just-landed QUOTA-01 files and add a migration; an intake requires reviewed conflict handling plus full regression gates and is a separate authorized task, not implied by 'process the pending items'",
     "no_production_access": "CACHE-01 retention values and ERR-429-529 causality need production reads/observation that are explicitly owner-authorized",
-    "no_tag_no_deploy": "release approvals are owner-only by contract"
+    "no_tag_no_deploy": "release approvals are owner-only by contract",
+    "no_todo_m_monthly_rotation": "the global ledger rule requires TODO-m.md to hold only the current month's evidence with older months moved verbatim to TODO-m-<YYYY-MM>.md plus a header pointer. That rotation is overdue here (no TODO-m-2026-11.md exists and no pointer), but it was deliberately NOT performed this round: TODO-m.md is outside this objective's scope (TODO.md items) and currently carries 169 uncommitted lines from another session interleaved among the sections that would have to move, so a whole-section relocation could misplace or lose their evidence. The parallel-work protection rule takes precedence; recorded and handed to the owner instead."
+  },
+  "ledger_hygiene_pending": {
+    "item": "TODO-m.md monthly rotation (global ledger discipline)",
+    "current_state": {
+      "todo_m_files_present": ["TODO-m.md"],
+      "todo_m_2026_11_exists": false,
+      "header_pointer_present": false,
+      "total_sections": 66,
+      "december_sections_at_worktree_lines": [3, 8, 595],
+      "other_session_uncommitted_lines": 169,
+      "other_session_uncommitted_insert_ranges_worktree": ["3-63", "479-543", "553-594", "596"]
+    },
+    "why_deferred": "moving whole November sections would relocate text adjacent to another session's active uncommitted insertions in a file this objective does not own",
+    "safe_procedure_when_authorized": [
+      "wait until TODO-m.md has no other-session uncommitted edits, or get explicit owner authorization to rotate a mixed file",
+      "enumerate sections with grep -n '^## ' and classify by the date in each heading",
+      "move every 2026-11 and earlier section verbatim (whole lines, byte-exact) into TODO-m-2026-11.md and earlier month files as applicable",
+      "leave a single pointer line per moved month in the TODO-m.md header; do not build a manual index",
+      "assert no loss: every moved line present exactly once in the destination and absent from TODO-m.md, and the December sections plus all other-session content unchanged",
+      "commit only the rotation, scoped away from any other session's remaining edits"
+    ]
   }
 }
