@@ -14,6 +14,7 @@ Phases (each idempotent, state kept under /data/sub2api-cd/delivery/):
   intake          trigger SUB2API-INTAKE, wait for a successful build
   release-create  create the deployment version from the intake build
   deploy          run one approved target window and verify acceptance
+  reconcile       reconcile a queued deployment result without requeueing
   run             fetch -> controller -> pins -> intake -> release-create,
                   then stop so a human can approve; optionally --await-approval
                   and --target to continue through deploy.
@@ -70,6 +71,16 @@ CONTROLLER_FILES = (
 BUNDLE_TOOL_FILES = ("deploy.sh", "deploy_release.py", "known_hosts", "remote_deploy.py", "targets.json")
 INTAKE_REPO_FILES = ("bamboo_cd.py", "bamboo_cd.sh", "import_release.py", "build_release.py")
 ARCHIVE_NAME = "release-bundle.tar.gz"
+
+# Production release pins consumed by deploy/bamboo/deployment.yml. They are
+# independent of the five intake plan variables and must be written and read
+# back while the two target selectors stay UNAPPROVED.
+PRODUCTION_RELEASE_PINS = (
+    "approved_release_tag", "approved_release_commit",
+    "approved_archive_sha256", "approved_controller_sha256",
+)
+TARGET_SELECTORS = ("approved_target", "approved_target_key_path")
+UNAPPROVED = "UNAPPROVED"
 
 ASSET_ATTEMPTS = 6          # Nexus negative-caches fresh release listings ~60s
 ASSET_RETRY_SECONDS = 20
@@ -132,6 +143,32 @@ def controller_identity(files: dict[str, str]) -> str:
 
 def release_version_name(tag: str, commit: str) -> str:
     return f"{tag}-intake-{commit[:8]}"
+
+
+def normalize_lifecycle(value) -> str:
+    """Bamboo build results report `Finished`, deployment results `FINISHED`.
+    Compare case-insensitively so a terminal state is never missed."""
+    return str(value or "").strip().upper()
+
+
+def is_terminal_lifecycle(value) -> bool:
+    return normalize_lifecycle(value) in {"FINISHED", "CANCELLED", "NOT_BUILT"}
+
+
+def production_release_pins(state: dict) -> dict[str, str]:
+    """The four independent Production version pins, from verified state only."""
+    pins = {
+        "approved_release_tag": state.get("tag"),
+        "approved_release_commit": state.get("commit"),
+        "approved_archive_sha256": state.get("archive_sha256"),
+        "approved_controller_sha256": state.get("controller_sha256"),
+    }
+    missing = sorted(name for name, value in pins.items() if not value)
+    if missing:
+        raise DeliveryError(
+            "missing verified release material for Production pins: " + ", ".join(missing)
+        )
+    return pins
 
 
 def read_bundle_manifest(bundle_path: os.PathLike | str) -> dict:
@@ -384,7 +421,28 @@ def update_plan_variables(bamboo: Bamboo, updates: dict[str, str]) -> None:
         print(f"[pins] plan {key} -> {value[:16]}…")
 
 
+def read_environment_variable(bamboo: Bamboo, env_id: int, name: str) -> str | None:
+    code, body = bamboo.request(
+        "GET", f"/rest/api/latest/deploy/environment/{env_id}/variable/{name}",
+        expect=(200, 404),
+    )
+    if code == 404:
+        return None
+    try:
+        return json.loads(body).get("value")
+    except json.JSONDecodeError as error:
+        raise DeliveryError(
+            f"env variable {name} readback is not JSON: {body[:200]}"
+        ) from error
+
+
+def read_environment_variables(bamboo: Bamboo, env_id: int, names) -> dict:
+    return {name: read_environment_variable(bamboo, env_id, name) for name in names}
+
+
 def set_environment_variables(bamboo: Bamboo, env_id: int, updates: dict[str, str]) -> None:
+    """Write each variable then read it back exactly. The REST resource offers
+    no update, so a duplicate name is deleted and recreated."""
     for name, value in updates.items():
         code, _ = bamboo.request(
             "POST", f"/rest/api/latest/deploy/environment/{env_id}/variable",
@@ -396,13 +454,29 @@ def set_environment_variables(bamboo: Bamboo, env_id: int, updates: dict[str, st
                            expect=(204, 200, 404))
             bamboo.request("POST", f"/rest/api/latest/deploy/environment/{env_id}/variable",
                            json_body={"name": name, "value": value}, expect=(200, 201))
-        code, body = bamboo.request(
-            "GET", f"/rest/api/latest/deploy/environment/{env_id}/variable/{name}",
-            expect=(200, 404),
-        )
-        if code != 200 or f'"value":"{value}"' not in body.replace("\\", ""):
-            raise DeliveryError(f"env variable {name} verification failed: {body[:200]}")
+        if read_environment_variable(bamboo, env_id, name) != value:
+            raise DeliveryError(f"env variable {name} verification failed: expected {value!r}")
         print(f"[pins] env {name} -> {value[:16]}…")
+
+
+def require_selectors_disarmed(bamboo: Bamboo, env_id: int) -> None:
+    """A new window may only start while no target is armed."""
+    current = read_environment_variables(bamboo, env_id, TARGET_SELECTORS)
+    armed = {name: value for name, value in current.items()
+             if value not in (None, "", UNAPPROVED)}
+    if armed:
+        raise DeliveryError(
+            f"Production target selectors already armed: {armed}; reconcile the "
+            "previous window before starting a new one"
+        )
+
+
+def disarm_production_selectors(bamboo: Bamboo, env_id: int) -> None:
+    """Reset both selectors to UNAPPROVED and verify the readback."""
+    set_environment_variables(bamboo, env_id, {name: UNAPPROVED for name in TARGET_SELECTORS})
+    readback = read_environment_variables(bamboo, env_id, TARGET_SELECTORS)
+    if any(readback.get(name) != UNAPPROVED for name in TARGET_SELECTORS):
+        raise DeliveryError(f"Production selector disarm verification failed: {readback}")
 
 
 # ---------------------------------------------------------------------------
@@ -521,16 +595,25 @@ def latest_build_number(bamboo: Bamboo) -> int:
 def cmd_intake(args) -> dict:
     state = load_state(args.tag)
     bamboo = bamboo_from_args(args)
-    before = latest_build_number(bamboo)
-    code, body = bamboo.request(
-        "POST", f"/rest/api/latest/queue/{PLAN_KEY}?executeAllStages=true",
-        json_body={}, expect=(200, 201, 400),
-    )
-    if code == 400:
-        raise DeliveryError(f"intake queue rejected: HTTP 400: {body[:200]}")
-    match = re.search(re.escape(PLAN_KEY) + r"-(\d+)", body)
-    target = int(match.group(1)) if match else before + 1
-    print(f"[intake] queued via REST (previous latest build #{before}); waiting for #{target}")
+    pending = state.get("pending_intake") or {}
+    if pending.get("build") and not pending.get("terminal"):
+        # A previous invocation queued this build and lost its outcome (client
+        # timeout, SSH drop). Poll the SAME build; never queue a second intake.
+        target = int(pending["build"])
+        print(f"[intake] reconciling already-queued {PLAN_KEY}-{target} (no requeue)")
+    else:
+        before = latest_build_number(bamboo)
+        code, body = bamboo.request(
+            "POST", f"/rest/api/latest/queue/{PLAN_KEY}?executeAllStages=true",
+            json_body={}, expect=(200, 201, 400),
+        )
+        if code == 400:
+            raise DeliveryError(f"intake queue rejected: HTTP 400: {body[:200]}")
+        match = re.search(re.escape(PLAN_KEY) + r"-(\d+)", body)
+        target = int(match.group(1)) if match else before + 1
+        state["pending_intake"] = {"build": target, "terminal": False}
+        save_state(args.tag, state)
+        print(f"[intake] queued via REST (previous latest build #{before}); waiting for #{target}")
     for _ in range(POLL_ATTEMPTS):
         time.sleep(POLL_SECONDS)
         code, body = bamboo.request(
@@ -540,15 +623,27 @@ def cmd_intake(args) -> dict:
             print(f"[intake] waiting for {PLAN_KEY}-{target} to be created…")
             continue
         result = json.loads(body)
-        if result.get("lifeCycleState") == "Finished":
-            if result.get("buildState") != "Successful":
+        lifecycle = normalize_lifecycle(result.get("lifeCycleState"))
+        if is_terminal_lifecycle(lifecycle):
+            state["pending_intake"] = {
+                "build": target, "terminal": True,
+                "life_cycle": result.get("lifeCycleState"),
+                "build_state": result.get("buildState"),
+            }
+            save_state(args.tag, state)
+            if lifecycle != "FINISHED" or str(result.get("buildState") or "").upper() != "SUCCESSFUL":
                 raise DeliveryError(f"{PLAN_KEY}-{target} finished {result.get('buildState')}")
             state["intake_build"] = target
             save_state(args.tag, state)
             print(f"[intake] {PLAN_KEY}-{target} SUCCESSFUL")
             return state
         print(f"[intake] #{target} {result.get('lifeCycleState')}…")
-    raise DeliveryError("intake polling timed out")
+    state["pending_intake"] = {"build": target, "terminal": False, "outcome": "UNKNOWN"}
+    save_state(args.tag, state)
+    raise DeliveryError(
+        f"intake polling timed out for {PLAN_KEY}-{target}; outcome UNKNOWN — rerun "
+        "`intake` to reconcile the same build (it will not queue again)"
+    )
 
 
 def cmd_release_create(args) -> dict:
@@ -583,6 +678,59 @@ def deployment_approval_state(bamboo: Bamboo, version_id: int) -> str:
     return json.loads(body).get("versionGeneralState", "UNKNOWN")
 
 
+def deployment_succeeded(result: dict) -> bool:
+    """Only FINISHED + SUCCESS is a success, in either letter case."""
+    return (normalize_lifecycle(result.get("lifeCycleState")) == "FINISHED"
+            and str(result.get("deploymentState") or "").upper() == "SUCCESS")
+
+
+def wait_deployment_result(bamboo: Bamboo, result_id: int) -> dict:
+    """Poll the exact result ID until a terminal lifecycle state. A client or
+    SSH timeout is not a deployment failure: this never requeues."""
+    for _ in range(POLL_ATTEMPTS):
+        time.sleep(POLL_SECONDS)
+        code, body = bamboo.request(
+            "GET", f"/rest/api/latest/deploy/result/{result_id}", expect=(200,),
+        )
+        result = json.loads(body)
+        if is_terminal_lifecycle(result.get("lifeCycleState")):
+            return result
+        print(f"[deploy] {result_id} {result.get('lifeCycleState')}…")
+    raise DeliveryError(
+        f"deployment {result_id} polling timed out; outcome UNKNOWN — run "
+        "`reconcile` against the same result ID, never requeue"
+    )
+
+
+def find_deployment_result(bamboo: Bamboo, version_id: int) -> int:
+    """Last-resort reconciliation when the queued result ID was lost: match the
+    environment's recent results against this release version. A UNIQUE match is
+    required; anything ambiguous stops instead of guessing."""
+    code, body = bamboo.request(
+        "GET",
+        f"/rest/api/latest/deploy/environment/{PRODUCTION_ENV_ID}/results?max-results=25",
+        expect=(200,),
+    )
+    payload = json.loads(body)
+    entries = payload.get("results", []) if isinstance(payload, dict) else payload
+    matches = []
+    for entry in entries or []:
+        version = entry.get("version") or {}
+        entry_version = entry.get("versionId") or version.get("id")
+        if str(entry_version) != str(version_id):
+            continue
+        result_id = entry.get("id") or (entry.get("key") or {}).get("resultNumber")
+        if result_id is not None:
+            matches.append(int(result_id))
+    unique = sorted(set(matches))
+    if len(unique) != 1:
+        raise DeliveryError(
+            f"cannot uniquely reconcile a deployment result for version {version_id} "
+            f"(matches={unique}); pass --result-id explicitly"
+        )
+    return unique[0]
+
+
 def cmd_deploy(args) -> dict:
     state = load_state(args.tag)
     bamboo = bamboo_from_args(args)
@@ -590,16 +738,45 @@ def cmd_deploy(args) -> dict:
     version_id = state.get("version_id")
     if not version_id:
         raise DeliveryError("no deployment version in state; run release-create first")
+    pending = state.get("pending_deployment") or {}
+    if pending.get("result_id") and not pending.get("terminal"):
+        raise DeliveryError(
+            f"deployment {pending['result_id']} for {pending.get('target')} is already "
+            f"queued or in flight; run `reconcile --tag {args.tag} --target "
+            f"{pending.get('target')}` instead of queueing again"
+        )
     approval = deployment_approval_state(bamboo, version_id)
     if approval != "APPROVED":
         raise DeliveryError(
             f"release is {approval} for Production — human approval required before deploy"
         )
+    # The approved Bamboo version must bind the same verified tag/commit: the
+    # plan/release number is not an application version, and Production pins may
+    # only come from this independently verified transfer record.
+    expected_version = release_version_name(state["tag"], state["commit"])
+    if state.get("version_name") != expected_version:
+        raise DeliveryError(
+            f"approved release {state.get('version_name')!r} does not bind the verified "
+            f"release material {expected_version!r}; refusing to write Production pins"
+        )
+    # 1. Write and read back the four independent Production release pins while
+    #    both target selectors stay UNAPPROVED.
+    require_selectors_disarmed(bamboo, PRODUCTION_ENV_ID)
+    pins = production_release_pins(state)
+    set_environment_variables(bamboo, PRODUCTION_ENV_ID, pins)
+    readback = read_environment_variables(bamboo, PRODUCTION_ENV_ID, PRODUCTION_RELEASE_PINS)
+    if readback != pins:
+        raise DeliveryError(
+            f"Production release pin readback mismatch: {readback} != {pins}"
+        )
+    # 2. Arm only the requested target and its key path.
     key_path = f"{KEY_DIR}/{target}-deploy.ed25519"
     set_environment_variables(bamboo, PRODUCTION_ENV_ID, {
         "approved_target": target,
         "approved_target_key_path": key_path,
     })
+    # 3. Queue exactly once and persist the result ID BEFORE polling, so an
+    #    interrupted run can be reconciled without a second queue POST.
     code, body = bamboo.request(
         "POST",
         f"/rest/api/latest/queue/deployment?environmentId={PRODUCTION_ENV_ID}"
@@ -609,25 +786,83 @@ def cmd_deploy(args) -> dict:
     )
     result_id = json.loads(body).get("deploymentResultId")
     if not result_id:
+        disarm_production_selectors(bamboo, PRODUCTION_ENV_ID)
         raise DeliveryError(f"deployment queue failed: {body[:200]}")
-    print(f"[deploy] {target} deployment result {result_id}")
-    for _ in range(POLL_ATTEMPTS):
-        time.sleep(POLL_SECONDS)
-        code, body = bamboo.request("GET", f"/rest/api/latest/deploy/result/{result_id}", expect=(200,))
-        result = json.loads(body)
-        if result.get("lifeCycleState") == "Finished":
-            if result.get("deploymentState") != "SUCCESS":
-                raise DeliveryError(f"deployment {result_id} finished {result.get('deploymentState')}")
-            break
-        print(f"[deploy] {result_id} {result.get('lifeCycleState')}…")
-    else:
-        raise DeliveryError("deployment polling timed out")
-    set_environment_variables(bamboo, PRODUCTION_ENV_ID, {
-        "approved_target": "UNAPPROVED", "approved_target_key_path": "UNAPPROVED",
-    })
+    state["pending_deployment"] = {
+        "target": target, "result_id": result_id, "version_id": version_id,
+        "queued_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "terminal": False,
+    }
     state.setdefault("deployments", {})[target] = result_id
     save_state(args.tag, state)
+    print(f"[deploy] {target} deployment result {result_id}")
+    try:
+        result = wait_deployment_result(bamboo, result_id)
+    except DeliveryError:
+        # Unknown outcome: keep the selectors armed and the result ID persisted.
+        state["pending_deployment"]["outcome"] = "UNKNOWN"
+        save_state(args.tag, state)
+        raise
+    success = deployment_succeeded(result)
+    state["pending_deployment"].update({
+        "terminal": True,
+        "life_cycle": result.get("lifeCycleState"),
+        "outcome": "SUCCESS" if success else str(result.get("deploymentState")),
+    })
+    save_state(args.tag, state)
+    # 4. Terminal disarm on success AND failure, verified by readback.
+    disarm_production_selectors(bamboo, PRODUCTION_ENV_ID)
+    if not success:
+        raise DeliveryError(
+            f"deployment {result_id} finished {result.get('deploymentState')}; "
+            "selectors reset to UNAPPROVED"
+        )
     print(f"[deploy] {target} SUCCESS; env approved_target reset to UNAPPROVED")
+    return state
+
+
+def cmd_reconcile(args) -> dict:
+    """Reconcile a queued deployment whose outcome is unknown. Read-only against
+    Bamboo except the terminal disarm; never queues a deployment."""
+    state = load_state(args.tag)
+    bamboo = bamboo_from_args(args)
+    target = args.target
+    pending = state.get("pending_deployment") or {}
+    result_id = getattr(args, "result_id", None) or pending.get("result_id") \
+        or state.get("deployments", {}).get(target)
+    if not result_id:
+        if not state.get("version_id"):
+            raise DeliveryError("no result ID or version in state; pass --result-id")
+        result_id = find_deployment_result(bamboo, state["version_id"])
+    code, body = bamboo.request(
+        "GET", f"/rest/api/latest/deploy/result/{result_id}", expect=(200,),
+    )
+    result = json.loads(body)
+    record = {
+        "target": target, "result_id": result_id,
+        "version_id": state.get("version_id"),
+        "life_cycle": result.get("lifeCycleState"),
+        "terminal": is_terminal_lifecycle(result.get("lifeCycleState")),
+    }
+    if not record["terminal"]:
+        record["outcome"] = "IN_FLIGHT"
+        state["pending_deployment"] = record
+        save_state(args.tag, state)
+        print(f"[reconcile] {result_id} still {result.get('lifeCycleState')}; "
+              "selectors stay armed, no requeue")
+        return state
+    success = deployment_succeeded(result)
+    record["outcome"] = "SUCCESS" if success else str(result.get("deploymentState"))
+    state["pending_deployment"] = record
+    state.setdefault("deployments", {})[target] = result_id
+    save_state(args.tag, state)
+    disarm_production_selectors(bamboo, PRODUCTION_ENV_ID)
+    if not success:
+        raise DeliveryError(
+            f"deployment {result_id} finished {result.get('deploymentState')}; "
+            "selectors reset to UNAPPROVED"
+        )
+    print(f"[reconcile] {target} deployment {result_id} SUCCESS; selectors UNAPPROVED")
     return state
 
 
@@ -686,6 +921,10 @@ def parser() -> argparse.ArgumentParser:
     deploy_parser = tag_parser("deploy", "run one approved production target window")
     deploy_parser.add_argument("--target", choices=("gateway3", "sub2api3"), required=True)
     deploy_parser.set_defaults(func=cmd_deploy)
+    reconcile_parser = tag_parser("reconcile", "reconcile a queued deployment without requeueing")
+    reconcile_parser.add_argument("--target", choices=("gateway3", "sub2api3"), required=True)
+    reconcile_parser.add_argument("--result-id", type=int, default=None)
+    reconcile_parser.set_defaults(func=cmd_reconcile)
     tag_parser("status", "print delivery state").set_defaults(func=cmd_status)
     run_parser = tag_parser("run", "full pre-approval chain; optionally continue after approval")
     run_parser.add_argument("--target", choices=("gateway3", "sub2api3"), default=None)

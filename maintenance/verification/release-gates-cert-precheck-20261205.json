@@ -1,0 +1,158 @@
+{
+ "schema": 1,
+ "task": "Oldest-first TODO.md processing: HOUR-01/SYNC-01/RELEASE-01/CD-05 release gates, DELIVERY-01 deploy-window hardening, PROVIDER-01 certificate pre-expiry check",
+ "date_utc": "2026-12-05",
+ "worktree": "F:/VsCodeProject/sub2api",
+ "head_commit": "1cc989f978879a4587d9fbd20155c96401f51f5e",
+ "origin_main_commit": "1cc989f978879a4587d9fbd20155c96401f51f5e",
+ "local_vs_origin": "0 ahead / 0 behind (verified via gh API branches/main; git fetch over HTTPS reset, API path used)",
+ "ci_gate": {
+  "repository": "InoriHimea/sub2api",
+  "run_ci": 47188188253,
+  "run_security_scan": 47188188439,
+  "head_sha": "1cc989f978879a4587d9fbd20155c96401f51f5e",
+  "initial_state": "test/frontend/release-helpers/golangci-lint success; shell (macos-15) cancelled — known platform cancellation pattern, no code failure",
+  "action": "gh run rerun 47188188253 --failed (owner-authorized retry-until-green; candidate/tag preserved, no gate edited)",
+  "final_state": "run completed/success; shell, golangci-lint, release-helpers, frontend, test all completed/success",
+  "security_scan": "completed/success",
+  "superseded_run": "dc9d1f3d5 CI 47187293631 also had shell cancelled; HEAD run is the operative gate, older run not rerun",
+  "upstream_noise_excluded": "gh run list without -R resolved to Wei-Shaw/sub2api; its failing PR runs (001767d01, ad1ead454) are upstream, not fork gates"
+ },
+ "integration_gate": {
+  "requirement": "owned PostgreSQL/Redis + docker integration qualification (SYNC-01 remaining gate)",
+  "satisfied_by": "CI test job 145582772652 of run 47188188253 on ubuntu-latest",
+  "evidence": [
+   "backend/Makefile test-integration = go test -tags=integration ./...",
+   "backend/internal/repository/integration_harness_test.go TestMain: testcontainers postgres:18.1-alpine3.23 + redis:8.4-alpine, ApplyMigrations, CI=true fails loudly when docker unavailable",
+   "job log: testcontainers-go/modules/postgres and /redis v0.40.0 + docker/docker v28.5.1 downloaded",
+   "job log: ok github.com/Wei-Shaw/sub2api/internal/repository 12.445s (unit phase) and 47.047s (integration phase)"
+  ],
+  "conclusion": "real owned PG/Redis containers ran in the green HEAD CI job; gate satisfied at 1cc989f97, no separate Linux fixture needed"
+ },
+ "migration_compatibility": {
+  "deployed_production_commit": "67bf4862abce3193db20c49755dc6623d75ec643 (fork v0.2.24, both targets)",
+  "candidate_commit": "1cc989f978879a4587d9fbd20155c96401f51f5e",
+  "sql_files_at_deployed": 305,
+  "sql_files_at_head": 305,
+  "git_diff_backend_migrations": "empty",
+  "git_diff_backend_ent_schema": "empty",
+  "conclusion": "zero pending migrations and no ent schema delta between production and the next release candidate; no migration-hash profile approval or checksum-bound SQL review is required for this release, and rollback is binary/image-only (no migrated-DB downgrade)",
+  "hourly_route_in_deployed_commit": [
+   "backend/internal/handler/admin/usage_hourly.go",
+   "backend/internal/service/usage_hourly.go",
+   "backend/internal/repository/usage_log_repo_hourly.go",
+   "backend/internal/pkg/usagestats/hourly.go",
+   "backend/internal/pkg/adminaccess/usage_hourly_test.go",
+   "backend/internal/server/routes/usage_hourly_test.go"
+  ],
+  "hourly_conclusion": "HOUR-01 code is already live in production v0.2.24; the open part is the dedicated real-consumer usage.hourly.read credential and closed-hour reconciliation, not implementation or deployment"
+ },
+ "rollback_materials": {
+  "gateway3": {
+   "access": "pinned ED25519 known_hosts_gateway3_migration_20261109_verified, HostKeyAlias=115.159.158.245 via mesh 100.125.250.19, read-only",
+   "running": "sub2api2m image sub2api-fork:0.2.24-67bf4862abce (65fee8fee111), Up 12 days (healthy)",
+   "retained_rollback_images": [
+    "sub2api-fork:0.2.23-2-d9e9965df618 (07ab023b903b)",
+    "sub2api-fork:0.2.23-1-a287f8a4f332 (513f3c9ad445)"
+   ],
+   "data_containers": "sub2api2m-postgres postgres:18-alpine and sub2api2m-redis redis:8-alpine Up 3 weeks (healthy)"
+  },
+  "sub2api3": {
+   "access": "pinned ED25519 known_hosts_sub2api3_dual, HostKeyAlias=100.125.67.61, read-only",
+   "service": "sub2api.service active, MainPID 494687, NRestarts 0, ExecStart /opt/sub2api/sub2api, /proc/<pid>/exe resolves to the same path",
+   "journal": "/var/lib/sub2api-deploy/sub2api3/state/sub2api3.run-state.json manifest_tag v0.2.24, manifest_sha 67bf4862abce3193db20c49755dc6623d75ec643, stage activate, result.activated true, run_id 6f04331a63a54591aae0dc00e52fc5b6",
+   "baseline_binary": "/opt/sub2api/sub2api.previous present, 127434912 bytes, mtime 2026-11-20 23:41 +0800, mode 755",
+   "current_binary": "/opt/sub2api/sub2api 127615136 bytes, mtime 2026-11-23 14:17 +0800 (matches recorded 06:17 UTC cutover)",
+   "database_backups": "/var/backups/sub2api root:root 0750 containing sub2api-pre-sub2api3-20261123T061721Z-6f04331a63a5.dump (21532354 B, root 0600) and sub2api-pre-sub2api3-20261120T154149Z-2e80ed38af8c.dump (21287556 B, root 0600)",
+   "deploy_profile": "/etc/sub2api/deploy-profile.json present root:root 0600; only the backup_dir key was read"
+  },
+  "conclusion": "both targets retain usable binary/image and database rollback material for a binary-only next release"
+ },
+ "delivery_01_hardening": {
+  "requirement_source": "TODO.md DELIVERY-01 v0.2.24 live feedback (2026-11-23) and skill sub2api-release-delivery-automation",
+  "files_changed": [
+   "scripts/ci/release_delivery.py",
+   "scripts/ci/test_release_delivery.py"
+  ],
+  "behaviors_implemented": [
+   "cmd_deploy writes and reads back all four independent Production release pins (approved_release_tag, approved_release_commit, approved_archive_sha256, approved_controller_sha256) while both target selectors stay UNAPPROVED, then arms only the requested target and key path",
+   "require_selectors_disarmed refuses a new window when a target is already armed",
+   "production_release_pins fails closed when any verified release material is missing",
+   "lifecycle normalization: Finished (build) and FINISHED (deployment) both recognized; CANCELLED/NOT_BUILT treated as terminal non-success; only FINISHED+SUCCESS counts as success",
+   "deploymentResultId persisted to state BEFORE the first poll, so an interrupted run reconciles instead of requeueing",
+   "terminal disarm (both selectors UNAPPROVED, verified by readback) on success AND on failure; queue rejection also disarms",
+   "polling timeout keeps selectors armed, records outcome UNKNOWN and never requeues; a second deploy invocation refuses and points at reconcile",
+   "new reconcile phase: reads the exact result ID (or uniquely discovers it by version from environment results), disarms only after a confirmed terminal state, never queues",
+   "cmd_intake normalizes lifecycle, persists the queued build number, and on rerun polls the SAME build instead of queueing a second intake",
+   "env variable readback now parses JSON value instead of substring matching"
+  ],
+  "tests": {
+   "test_release_delivery.py": "41 tests, OK (21 pre-existing + 20 new)",
+   "full_scripts_ci_discover": "88 tests, 86 pass, 16 skipped, 0 failures, 2 errors",
+   "known_windows_errors": [
+    "test_deploy_release (import pwd via deploy_release -> remote_deploy)",
+    "test_import_release (import pwd via import_release -> deploy_release -> remote_deploy)"
+   ],
+   "error_classification": "pre-existing POSIX-only limitation recorded in SYNC-01 ledger; CI ubuntu release-helpers job is the authoritative gate and passed at HEAD",
+   "new_test_coverage": [
+    "four pins written before arming, selectors UNAPPROVED during pin writes, terminal disarm",
+    "result ID persisted before first poll",
+    "failed deployment disarms and raises",
+    "pin readback mismatch blocks before any queue POST",
+    "armed selector / unapproved release / missing version refuse without writes",
+    "queue rejection disarms",
+    "timeout keeps armed state, second deploy refuses, reconcile disarms without requeue",
+    "in-flight reconcile does not disarm",
+    "unique version-based result discovery and ambiguous-match stop",
+    "intake Finished/FINISHED acceptance, timeout reconciliation without requeue, failed build blocks"
+   ]
+  },
+  "boundary": "orchestrator remains OUTSIDE the controller trust set (not in CONTROLLER_FILES); no intake/deploy verification weakened; approval steps remain human"
+ },
+ "certificate_precheck": {
+  "requirement_source": "TODO.md PROVIDER-01 line 94 (check before 2026-12-04 UTC)",
+  "workstation_probe": {
+   "method": "python ssl.create_default_context + wrap_socket(server_hostname=SNI) to 100.125.250.19:443, read-only, no credentials",
+   "snis": [
+    "magpie-gw3.netbird.mellivora.com.cn",
+    "magpie-gw3.gateway.mellivora.com.cn"
+   ],
+   "result": "both handshake TLSv1.3 with verification enabled; served cert CN=netbird.mellivora.com.cn, SANs *.gateway.mellivora.com.cn, *.netbird.mellivora.com.cn, gateway.mellivora.com.cn, netbird.mellivora.com.cn (wildcard match, not literal SAN equality)",
+   "not_before": "2026-09-12T15:20:55Z",
+   "not_after": "2026-12-11T15:20:54Z",
+   "days_left_at_check": 6
+  },
+  "gateway3_readonly_findings": {
+   "expiring_cert_file": "/etc/nginx/certs/netbird.mellivora.com.cn.pem mtime 2026-09-13 00:19 +0800, notAfter Dec 11 15:20:54 2026 GMT",
+   "refreshed_cert_file": "/etc/nginx/certs/mellivora.com.cn.pem mtime 2026-12-05 12:49 +0800, CN=*.mellivora.com.cn, notAfter Feb 23 15:20:33 2027 GMT",
+   "other_cert_file": "/etc/nginx/certs/all.mellivora.cn.pem mtime 2026-11-10, notAfter Jan 1 2027",
+   "enabled_vhosts_on_expiring_cert": ["magpie-gw3", "scanner", "sub2api-jp-pool", "sub2api-mig"],
+   "enabled_vhosts_on_refreshed_wildcard": ["dockhand", "netbird", "netbox", "nginx-ui", "openbao", "searxng", "vault01-v1", "zitadel"],
+   "cert_timers": "only deploy-gitea-certd-cert.timer (OnBootSec=5min, OnUnitActiveSec=15min, Persistent=true) -> /usr/local/sbin/deploy-gitea-certd-cert.sh, which references gitea.pem only",
+   "certd_outputs": "/opt/certd/data/ssl/cert.crt mtime 2026-06-30; no *.pem under /opt/certd newer than 2026-11-01",
+   "acme": "no /root/.acme.sh, zero acme lines in root crontab"
+  },
+  "conclusion": "the shared netbird/gateway wildcard used by the Magpie management entry AND by two production upstream vhosts (sub2api-mig, sub2api-jp-pool) plus scanner is NOT on the observed automated refresh path and expires 2026-12-11T15:20:54Z (6 days). The main *.mellivora.com.cn wildcard was refreshed today, so renewal tooling exists but does not cover this certificate.",
+  "owner_action_required": "renew/redistribute the netbird+gateway wildcard (or repoint the four vhosts) before 2026-12-11 under a shared-ingress maintenance window; not performed here",
+  "no_change_made": "no nginx/HAProxy config, cert file, DNS, firewall or service was modified; metadata and public certificate field reads only"
+ },
+ "boundaries_observed": [
+  "no production write, restart, config change or deployment",
+  "no tag creation or push, no release approval, no Bamboo mutation",
+  "no OpenBao/DPAPI/business credential read, no model or provider request",
+  "read-only SSH metadata via existing pinned host keys (gateway3, sub2api3); no secret values printed",
+  "other sessions' uncommitted bamboo/maintenance/ledger files left untouched",
+  "CI rerun limited to the cancelled shell job of the existing HEAD run, per recorded owner retry-until-green authorization"
+ ],
+ "remaining_owner_gates": [
+  "approve the next release tag on main tip 1cc989f97 (CI + Security Scan green, zero migration delta)",
+  "Bamboo native release approval, then gateway3 window, verify, then sub2api3 window with the same immutable artifact",
+  "verify effective 429/529 settings per target without overwriting saved values (ERR-429-529)",
+  "ERR-429-529 review item 3: 503/529 Retry-After verbatim passthrough vs upstream 429 300s clamp divergence",
+  "HOUR-01: approve a dedicated real-consumer usage.hourly.read credential purpose, then closed-hour reconciliation",
+  "PROVIDER-01: shared netbird/gateway certificate renewal before 2026-12-11 (6 days)",
+  "OPS-SEC-01: revoke/rotate the exposed Bitbucket credential (owner-deferred)",
+  "CACHE-01: approve an observation window (natural traffic only, no switch toggling) if root-cause work continues",
+  "QUOTA-01 / RESET-01 / PROVIDER-01 AWS Quick live integration remain owner-deferred; not started this round"
+ ]
+}

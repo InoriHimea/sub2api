@@ -1,7 +1,9 @@
-"""Focused tests for release_delivery.py pure logic: URL building, checksum
-parsing, manifest extraction from a real tar, controller identity aggregate,
-bundle-tool equality guard, version naming and the environment variable
-reconciliation decision. Network-touching layers are not covered here."""
+"""Focused tests for release_delivery.py: URL building, checksum parsing,
+manifest extraction from a real tar, controller identity aggregate,
+bundle-tool equality guard, version naming, auth routing, and the production
+deploy window (four release pins, terminal-state normalization, disarm on
+success and failure, no-requeue reconciliation) driven by an in-memory Bamboo
+stub. No test touches the network."""
 
 import io
 import json
@@ -201,6 +203,353 @@ class AuthRoutingTest(unittest.TestCase):
     def test_pins_guard_refuses_missing_auth(self):
         with self.assertRaises(rd.DeliveryError):
             rd.require_cookie_session(rd.Bamboo("https://x"))
+
+
+class LifecycleNormalizationTest(unittest.TestCase):
+    def test_build_and_deployment_letter_cases(self):
+        self.assertEqual(rd.normalize_lifecycle("Finished"), "FINISHED")
+        self.assertEqual(rd.normalize_lifecycle("FINISHED"), "FINISHED")
+        self.assertEqual(rd.normalize_lifecycle(None), "")
+
+    def test_terminal_states(self):
+        for value in ("Finished", "FINISHED", "CANCELLED", "NOT_BUILT"):
+            self.assertTrue(rd.is_terminal_lifecycle(value), value)
+        for value in ("Queued", "In Progress", "IN_PROGRESS", None, ""):
+            self.assertFalse(rd.is_terminal_lifecycle(value), value)
+
+    def test_only_finished_success_counts(self):
+        self.assertTrue(rd.deployment_succeeded(
+            {"lifeCycleState": "FINISHED", "deploymentState": "SUCCESS"}))
+        self.assertFalse(rd.deployment_succeeded(
+            {"lifeCycleState": "FINISHED", "deploymentState": "FAILED"}))
+        self.assertFalse(rd.deployment_succeeded(
+            {"lifeCycleState": "QUEUED", "deploymentState": "SUCCESS"}))
+
+
+class ProductionReleasePinsTest(unittest.TestCase):
+    STATE = {"tag": "v0.2.27", "commit": "1cc989f97" + "0" * 31,
+             "archive_sha256": "a" * 64, "controller_sha256": "b" * 64}
+
+    def test_four_independent_pins(self):
+        pins = rd.production_release_pins(self.STATE)
+        self.assertEqual(set(pins), set(rd.PRODUCTION_RELEASE_PINS))
+        self.assertEqual(pins["approved_release_tag"], "v0.2.27")
+        self.assertEqual(pins["approved_release_commit"], self.STATE["commit"])
+        self.assertEqual(pins["approved_archive_sha256"], "a" * 64)
+        self.assertEqual(pins["approved_controller_sha256"], "b" * 64)
+
+    def test_missing_material_blocks(self):
+        state = dict(self.STATE)
+        state.pop("controller_sha256")
+        with self.assertRaises(rd.DeliveryError) as caught:
+            rd.production_release_pins(state)
+        self.assertIn("approved_controller_sha256", str(caught.exception))
+
+
+class FakeBamboo:
+    """In-memory Bamboo REST stub: variable store with write/readback, one-shot
+    deployment queue, scripted result polls. Records every call so tests can
+    assert ordering, write counts and that nothing was requeued."""
+
+    def __init__(self, variables=None, approval="APPROVED", result_pages=None,
+                 build_pages=None, queue_response=None, latest_build=7,
+                 readback_overrides=None, on_result_poll=None, environment_results=None):
+        self.variables = dict(variables or {})
+        self.approval = approval
+        self.result_pages = list(result_pages or [])
+        self.build_pages = list(build_pages or [])
+        self.queue_response = {"deploymentResultId": 42237999} if queue_response is None else queue_response
+        self.latest_build = latest_build
+        self.readback_overrides = dict(readback_overrides or {})
+        self.on_result_poll = on_result_poll
+        self.environment_results = environment_results or []
+        self.calls = []
+        self.write_log = []
+        self.queue_posts = 0
+        self.intake_posts = 0
+
+    def request(self, method, path, *, form=None, json_body=None, expect=(200, 201)):
+        self.calls.append((method, path, json_body))
+        env = f"/rest/api/latest/deploy/environment/{rd.PRODUCTION_ENV_ID}"
+        if method == "POST" and path == env + "/variable":
+            name, value = json_body["name"], json_body["value"]
+            self.write_log.append((name, value, dict(self.variables)))
+            if name in self.variables:
+                return 400, '{"message":"duplicate variable"}'
+            self.variables[name] = value
+            return 201, json.dumps({"name": name, "value": value})
+        if method == "DELETE" and path.startswith(env + "/variable/"):
+            self.variables.pop(path.rsplit("/", 1)[1], None)
+            return 204, ""
+        if method == "GET" and path.startswith(env + "/variable/"):
+            name = path.rsplit("/", 1)[1]
+            if name in self.readback_overrides:
+                return 200, json.dumps({"name": name, "value": self.readback_overrides[name]})
+            if name not in self.variables:
+                return 404, '{"message":"not found"}'
+            return 200, json.dumps({"name": name, "value": self.variables[name]})
+        if method == "GET" and path.startswith(env + "/results"):
+            return 200, json.dumps({"results": self.environment_results})
+        if method == "GET" and path.startswith("/rest/api/latest/deploy/version/"):
+            return 200, json.dumps({"versionGeneralState": self.approval})
+        if method == "POST" and path.startswith("/rest/api/latest/queue/deployment"):
+            self.queue_posts += 1
+            return 200, json.dumps(self.queue_response)
+        if method == "GET" and path.startswith("/rest/api/latest/deploy/result/"):
+            if self.on_result_poll:
+                self.on_result_poll()
+            page = self.result_pages.pop(0) if self.result_pages else {
+                "lifeCycleState": "FINISHED", "deploymentState": "SUCCESS"}
+            return 200, json.dumps(page)
+        if method == "POST" and path.startswith(f"/rest/api/latest/queue/{rd.PLAN_KEY}"):
+            self.intake_posts += 1
+            number = self.latest_build + 1
+            return 200, json.dumps({"buildNumber": number,
+                                    "buildResultKey": f"{rd.PLAN_KEY}-{number}"})
+        if method == "GET" and path.startswith(f"/rest/api/latest/result/{rd.PLAN_KEY}?"):
+            return 200, json.dumps({"results": {"result": [{"buildNumber": self.latest_build}]}})
+        if method == "GET" and path.startswith(f"/rest/api/latest/result/{rd.PLAN_KEY}-"):
+            page = self.build_pages.pop(0) if self.build_pages else {
+                "lifeCycleState": "Finished", "buildState": "Successful"}
+            return 200, json.dumps(page)
+        raise AssertionError(f"unexpected Bamboo call {method} {path}")
+
+    def variable_writes(self):
+        return [name for name, _, _ in self.write_log]
+
+
+class DeployWindowTest(unittest.TestCase):
+    """Production window contract: four pins written and read back while the
+    selectors are UNAPPROVED, one queue POST, exact result polling, terminal
+    disarm on success AND failure, and reconciliation without requeueing."""
+
+    def setUp(self):
+        import argparse
+        self._argparse = argparse
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self._saved = (rd.DELIVERY_DIR, rd.POLL_SECONDS, rd.POLL_ATTEMPTS, rd.bamboo_from_args)
+        rd.DELIVERY_DIR = Path(tmp.name)
+        rd.POLL_SECONDS, rd.POLL_ATTEMPTS = 0, 3
+        self.addCleanup(self._restore)
+        self.state = {"tag": "v0.2.27", "commit": "1cc989f97" + "0" * 31,
+                      "archive_sha256": "a" * 64, "controller_sha256": "b" * 64,
+                      "version_id": 5001, "version_name": "v0.2.27-intake-1cc989f9"}
+        rd.save_state("v0.2.27", self.state)
+
+    def _restore(self):
+        (rd.DELIVERY_DIR, rd.POLL_SECONDS, rd.POLL_ATTEMPTS, rd.bamboo_from_args) = self._saved
+
+    def _args(self, target="gateway3", result_id=None):
+        return self._argparse.Namespace(tag="v0.2.27", target=target, result_id=result_id,
+                                        bamboo_token_file=None, bamboo_cookie="JSESSIONID=x")
+
+    def _run(self, fake, command="deploy", target="gateway3", result_id=None):
+        rd.bamboo_from_args = lambda args: fake
+        args = self._args(target, result_id)
+        return rd.cmd_deploy(args) if command == "deploy" else rd.cmd_reconcile(args)
+
+    def _disarmed(self):
+        return {name: rd.UNAPPROVED for name in rd.TARGET_SELECTORS}
+
+    def test_pins_written_before_arming_then_success_disarms(self):
+        fake = FakeBamboo(variables=self._disarmed(), result_pages=[
+            {"lifeCycleState": "QUEUED", "deploymentState": "UNKNOWN"},
+            {"lifeCycleState": "FINISHED", "deploymentState": "SUCCESS"},
+        ])
+        state = self._run(fake)
+        self.assertEqual(fake.queue_posts, 1)
+        self.assertEqual(fake.variable_writes()[:4], list(rd.PRODUCTION_RELEASE_PINS))
+        # existing variables are deleted and recreated, so a name can be logged
+        # twice; first-occurrence order is the contract order
+        order = list(dict.fromkeys(fake.variable_writes()))
+        self.assertEqual(order[:4], list(rd.PRODUCTION_RELEASE_PINS))
+        self.assertEqual(order[4:6], list(rd.TARGET_SELECTORS))
+        # selectors were still UNAPPROVED while each release pin was written
+        for name, _, snapshot in fake.write_log[:4]:
+            for selector in rd.TARGET_SELECTORS:
+                self.assertEqual(snapshot.get(selector), rd.UNAPPROVED, name)
+        for name, value in rd.production_release_pins(self.state).items():
+            self.assertEqual(fake.variables[name], value)
+        self.assertEqual(fake.variables["approved_target"], rd.UNAPPROVED)
+        self.assertEqual(fake.variables["approved_target_key_path"], rd.UNAPPROVED)
+        self.assertTrue(state["pending_deployment"]["terminal"])
+        self.assertEqual(state["pending_deployment"]["outcome"], "SUCCESS")
+        self.assertEqual(state["deployments"]["gateway3"], 42237999)
+
+    def test_result_id_persisted_before_first_poll(self):
+        seen = {}
+        fake = FakeBamboo(variables=self._disarmed(),
+                          on_result_poll=lambda: seen.update(rd.load_state("v0.2.27")))
+        self._run(fake)
+        self.assertEqual(seen["pending_deployment"]["result_id"], 42237999)
+        self.assertFalse(seen["pending_deployment"]["terminal"])
+
+    def test_failed_deployment_disarms_and_raises(self):
+        fake = FakeBamboo(variables=self._disarmed(), result_pages=[
+            {"lifeCycleState": "FINISHED", "deploymentState": "FAILED"}])
+        with self.assertRaises(rd.DeliveryError):
+            self._run(fake)
+        self.assertEqual(fake.queue_posts, 1)
+        self.assertEqual(fake.variables["approved_target"], rd.UNAPPROVED)
+        self.assertEqual(fake.variables["approved_target_key_path"], rd.UNAPPROVED)
+        state = rd.load_state("v0.2.27")
+        self.assertTrue(state["pending_deployment"]["terminal"])
+        self.assertEqual(state["pending_deployment"]["outcome"], "FAILED")
+
+    def test_pin_readback_mismatch_blocks_before_queue(self):
+        fake = FakeBamboo(variables=self._disarmed(),
+                          readback_overrides={"approved_archive_sha256": "f" * 64})
+        with self.assertRaises(rd.DeliveryError) as caught:
+            self._run(fake)
+        self.assertIn("approved_archive_sha256", str(caught.exception))
+        self.assertIn("verification failed", str(caught.exception))
+        self.assertEqual(fake.queue_posts, 0)
+        self.assertNotIn("approved_target", fake.variable_writes())
+
+    def test_armed_selector_refuses_new_window(self):
+        fake = FakeBamboo(variables={"approved_target": "sub2api3",
+                                     "approved_target_key_path": "/data/sub2api-cd/keys/sub2api3-deploy.ed25519"})
+        with self.assertRaises(rd.DeliveryError) as caught:
+            self._run(fake)
+        self.assertIn("already armed", str(caught.exception))
+        self.assertEqual(fake.queue_posts, 0)
+        self.assertEqual(fake.write_log, [])
+
+    def test_unapproved_release_blocks(self):
+        fake = FakeBamboo(variables=self._disarmed(), approval="NOT_APPROVED")
+        with self.assertRaises(rd.DeliveryError):
+            self._run(fake)
+        self.assertEqual(fake.queue_posts, 0)
+        self.assertEqual(fake.write_log, [])
+
+    def test_version_name_must_bind_verified_material(self):
+        state = rd.load_state("v0.2.27")
+        state["version_name"] = "v0.2.24-intake-67bf4862"
+        rd.save_state("v0.2.27", state)
+        fake = FakeBamboo(variables=self._disarmed())
+        with self.assertRaises(rd.DeliveryError) as caught:
+            self._run(fake)
+        self.assertIn("does not bind", str(caught.exception))
+        self.assertEqual(fake.queue_posts, 0)
+        self.assertEqual(fake.write_log, [])
+
+    def test_queue_rejection_disarms(self):
+        fake = FakeBamboo(variables=self._disarmed(), queue_response={})
+        with self.assertRaises(rd.DeliveryError):
+            self._run(fake)
+        self.assertEqual(fake.variables["approved_target"], rd.UNAPPROVED)
+        self.assertEqual(fake.variables["approved_target_key_path"], rd.UNAPPROVED)
+
+    def test_timeout_keeps_armed_then_reconcile_disarms_without_requeue(self):
+        in_flight = {"lifeCycleState": "IN_PROGRESS", "deploymentState": "UNKNOWN"}
+        fake = FakeBamboo(variables=self._disarmed(), result_pages=[dict(in_flight) for _ in range(3)])
+        with self.assertRaises(rd.DeliveryError) as caught:
+            self._run(fake)
+        self.assertIn("UNKNOWN", str(caught.exception))
+        self.assertEqual(fake.queue_posts, 1)
+        self.assertEqual(fake.variables["approved_target"], "gateway3")
+        state = rd.load_state("v0.2.27")
+        self.assertFalse(state["pending_deployment"]["terminal"])
+        self.assertEqual(state["pending_deployment"]["outcome"], "UNKNOWN")
+        # a second deploy invocation must not queue again
+        with self.assertRaises(rd.DeliveryError) as again:
+            self._run(fake)
+        self.assertIn("reconcile", str(again.exception))
+        self.assertEqual(fake.queue_posts, 1)
+        # reconciliation of the SAME result ID disarms after the terminal state
+        fake.result_pages = [{"lifeCycleState": "FINISHED", "deploymentState": "SUCCESS"}]
+        state = self._run(fake, command="reconcile")
+        self.assertEqual(fake.queue_posts, 1)
+        self.assertEqual(fake.variables["approved_target"], rd.UNAPPROVED)
+        self.assertEqual(fake.variables["approved_target_key_path"], rd.UNAPPROVED)
+        self.assertTrue(state["pending_deployment"]["terminal"])
+        self.assertEqual(state["pending_deployment"]["outcome"], "SUCCESS")
+
+    def test_in_flight_reconcile_does_not_disarm(self):
+        fake = FakeBamboo(variables=self._disarmed(), result_pages=[
+            {"lifeCycleState": "IN_PROGRESS", "deploymentState": "UNKNOWN"}])
+        state = self._run(fake, command="reconcile", result_id=42237999)
+        self.assertEqual(fake.queue_posts, 0)
+        self.assertEqual(state["pending_deployment"]["outcome"], "IN_FLIGHT")
+        self.assertEqual(fake.variables.get("approved_target", rd.UNAPPROVED), rd.UNAPPROVED)
+
+    def test_reconcile_discovers_unique_result_for_version(self):
+        fake = FakeBamboo(variables={"approved_target": "gateway3",
+                                     "approved_target_key_path": "/data/sub2api-cd/keys/gateway3-deploy.ed25519"},
+                          environment_results=[
+                              {"id": 42237999, "versionId": 5001},
+                              {"id": 42237000, "versionId": 4999},
+                          ])
+        state = rd.load_state("v0.2.27")
+        state.pop("deployments", None)
+        rd.save_state("v0.2.27", state)
+        state = self._run(fake, command="reconcile")
+        self.assertEqual(state["pending_deployment"]["result_id"], 42237999)
+        self.assertEqual(fake.variables["approved_target"], rd.UNAPPROVED)
+
+    def test_ambiguous_discovery_stops(self):
+        fake = FakeBamboo(variables=self._disarmed(), environment_results=[
+            {"id": 1, "versionId": 5001}, {"id": 2, "versionId": 5001}])
+        with self.assertRaises(rd.DeliveryError) as caught:
+            self._run(fake, command="reconcile")
+        self.assertIn("uniquely", str(caught.exception))
+        self.assertEqual(fake.queue_posts, 0)
+
+    def test_missing_version_blocks(self):
+        state = rd.load_state("v0.2.27")
+        state.pop("version_id")
+        rd.save_state("v0.2.27", state)
+        fake = FakeBamboo(variables=self._disarmed())
+        with self.assertRaises(rd.DeliveryError):
+            self._run(fake)
+        self.assertEqual(fake.queue_posts, 0)
+
+
+class IntakeReconciliationTest(unittest.TestCase):
+    def setUp(self):
+        import argparse
+        self._argparse = argparse
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self._saved = (rd.DELIVERY_DIR, rd.POLL_SECONDS, rd.POLL_ATTEMPTS, rd.bamboo_from_args)
+        rd.DELIVERY_DIR = Path(tmp.name)
+        rd.POLL_SECONDS, rd.POLL_ATTEMPTS = 0, 3
+        self.addCleanup(self._restore)
+        rd.save_state("v0.2.27", {"tag": "v0.2.27"})
+
+    def _restore(self):
+        (rd.DELIVERY_DIR, rd.POLL_SECONDS, rd.POLL_ATTEMPTS, rd.bamboo_from_args) = self._saved
+
+    def _intake(self, fake):
+        rd.bamboo_from_args = lambda args: fake
+        return rd.cmd_intake(self._argparse.Namespace(
+            tag="v0.2.27", bamboo_token_file=None, bamboo_cookie="JSESSIONID=x"))
+
+    def test_build_letter_case_finished_accepted(self):
+        fake = FakeBamboo(build_pages=[{"lifeCycleState": "Finished", "buildState": "Successful"}])
+        state = self._intake(fake)
+        self.assertEqual(fake.intake_posts, 1)
+        self.assertEqual(state["intake_build"], 8)
+        self.assertTrue(state["pending_intake"]["terminal"])
+
+    def test_timeout_reconciles_same_build_without_requeue(self):
+        fake = FakeBamboo(build_pages=[{"lifeCycleState": "In Progress"} for _ in range(3)])
+        with self.assertRaises(rd.DeliveryError) as caught:
+            self._intake(fake)
+        self.assertIn("UNKNOWN", str(caught.exception))
+        self.assertEqual(fake.intake_posts, 1)
+        self.assertEqual(rd.load_state("v0.2.27")["pending_intake"]["build"], 8)
+        fake.build_pages = [{"lifeCycleState": "FINISHED", "buildState": "Successful"}]
+        state = self._intake(fake)
+        self.assertEqual(fake.intake_posts, 1)
+        self.assertEqual(state["intake_build"], 8)
+
+    def test_failed_build_blocks(self):
+        fake = FakeBamboo(build_pages=[{"lifeCycleState": "Finished", "buildState": "Failed"}])
+        with self.assertRaises(rd.DeliveryError):
+            self._intake(fake)
+        self.assertNotIn("intake_build", rd.load_state("v0.2.27"))
 
 
 if __name__ == "__main__":
