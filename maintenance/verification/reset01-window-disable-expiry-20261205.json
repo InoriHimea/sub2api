@@ -65,8 +65,15 @@
    "command": "go test -tags=unit -count=1 ./internal/service/",
    "first_run": "FAIL after 308.055s; the captured tail contained only test log output, so the failing test name was not recorded",
    "clean_rerun": "ok github.com/Wei-Shaw/sub2api/internal/service 307.190s (same working tree, -count=1, full log at D:/dev-cache/reset01-service-test.log)",
-   "assessment": "non-deterministic failure, not reproduced on the immediate clean rerun; all nine new RESET-01 test functions and the whole pre-existing auto-reset set pass in both the targeted and the full-package runs. Recorded honestly rather than claimed as a first-time pass; CI's full unit suite on ubuntu is the authoritative gate after push.",
-   "concurrency_note": "the first run overlapped other local CPU-heavy jobs (pnpm resolution, CI polling); the ledger already records contention flakes in this repository"
+   "assessment": "non-deterministic local failure, not reproduced on the immediate clean rerun and not reproduced by the authoritative CI run; all nine new RESET-01 test functions and the whole pre-existing auto-reset set pass in the targeted run, the full-package rerun and CI. Recorded honestly rather than claimed as a first-time local pass.",
+   "concurrency_note": "the first run overlapped other local CPU-heavy jobs (pnpm resolution, CI polling); the ledger already records contention flakes in this repository",
+   "authoritative_ci_gate": {
+    "commit": "7b7b7f0ddd70dfd842611c49ab77d0bfb6466078",
+    "run": 47497049256,
+    "conclusion": "success",
+    "jobs": "test success, frontend success, release-helpers success, shell success, golangci-lint success",
+    "note": "CI test job runs make test-unit and make test-integration on ubuntu-latest with owned testcontainers PG/Redis; this is the full-suite gate that supersedes the local flake"
+   }
   },
   "contract_checks": [
    "no other consumer of the old threshold error message (repo-wide grep)",

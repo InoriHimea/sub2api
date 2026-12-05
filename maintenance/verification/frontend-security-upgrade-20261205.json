@@ -1,0 +1,86 @@
+{
+ "schema": 1,
+ "task": "Clear the frontend-security gate by upgrading to patched dependencies (no new audit exceptions, no workflow/test weakening)",
+ "date_utc": "2026-12-05",
+ "worktree": "F:/VsCodeProject/sub2api",
+ "base_commit": "7b7b7f0ddd70dfd842611c49ab77d0bfb6466078",
+ "trigger": {
+  "ci_run": 47493421795,
+  "job": "frontend-security",
+  "step": "Check audit exceptions",
+  "conclusion": "failure",
+  "missing_exceptions": [
+   "dompurify (high) GHSA-hrxw-jjj6-2g2j — DOMPurify SAFE_FOR_TEMPLATES bypass via nested <form>; published 2026-12-03T23:56:52Z; vulnerable <3.5.0; first patched 3.5.0",
+   "@intlify/shared, @intlify/core-base, vue-i18n (high) GHSA-9qc3-h48f-7h96 — Vue I18n sanitizeTranslatedHtml bypass via unterminated attribute values; published 2026-12-04T22:14:08Z; vulnerable >=11.1.10 <11.4.19; first patched 11.4.19"
+  ],
+  "external_confirmation": "the upstream Wei-Shaw/sub2api PR run on the same day failed the identical step, so this is a newly published advisory set, not a regression from this fork's changes",
+  "locked_before": "dompurify 3.4.17, vue-i18n 11.4.16, @intlify/core-base 11.4.16, @intlify/shared 11.4.16"
+ },
+ "decision": "upgrade to patched versions rather than add audit exceptions; the gate stays strict and no test, workflow or exception file was modified",
+ "files_changed": [
+  "frontend/package.json",
+  "frontend/pnpm-lock.yaml"
+ ],
+ "package_json_changes": [
+  "dependencies.dompurify ^3.4.17 -> ^3.5.0",
+  "dependencies.vue-i18n ^11.4.16 -> ^11.4.19",
+  "pnpm.overrides dompurify@<3.4.17:>=3.4.17 -> dompurify@<3.5.0:>=3.5.0 (keeps transitive copies above the security floor)",
+  "devDependencies.@intlify/message-compiler 11.4.16 -> 11.4.19 (not itself advisory-affected; aligned to avoid compiler/runtime skew with vue-i18n)"
+ ],
+ "resolved_versions": {
+  "dompurify": "3.5.1",
+  "vue-i18n": "11.4.25",
+  "@intlify/core-base": "11.4.25",
+  "@intlify/shared": ["11.4.19", "11.4.25"],
+  "@intlify/message-compiler": ["11.4.19 (direct pin)", "11.4.25 (transitive)"],
+  "@intlify/devtools-types": "11.4.25",
+  "all_at_or_above_first_patched": true
+ },
+ "lockfile_integrity": {
+  "regenerated_with": "pnpm 9.15.9 (same major as CI) install --lockfile-only --prefer-offline",
+  "location": "D:/dev-cache/sub2api-secfix-20261205/frontend (NTFS; F: is exFAT and cannot host pnpm links)",
+  "exit_code": 0,
+  "duration": "9m03s",
+  "package_set_before": 961,
+  "package_set_after": 961,
+  "unrelated_packages_added_or_removed": "none (name-level set comparison; only dompurify/vue-i18n/@intlify versions changed)",
+  "diff_scope": "frontend/package.json 8 lines, frontend/pnpm-lock.yaml 178 lines"
+ },
+ "verification": {
+  "install": "pnpm 9.15.9 install --frozen-lockfile --prefer-offline exit 0 (1m38s); installed versions read back from node_modules and node_modules/.pnpm match the lockfile",
+  "audit_local_nexus": {
+   "result": "INVALID — do not use",
+   "detail": "the .npmrc registry (Nexus npm-group) audit endpoint /-/npm/v1/security/audits returned HTTP 500; audit.json contained only {\"error\":{\"code\":\"ERR_PNPM_AUDIT_BAD_RESPONSE\"}} and tools/check_pnpm_audit_exceptions.py exited 0 on zero parsed advisories (false green)",
+   "lesson": "a local checker exit 0 is only meaningful when the audit payload is real; recorded in TODO.md SYNC-01"
+  },
+  "audit_public_registry": {
+   "command": "pnpm audit --prod --audit-level=high --json --registry=https://registry.npmjs.org",
+   "vulnerabilities": {"info": 0, "low": 2, "moderate": 12, "high": 2, "critical": 0},
+   "advisory_count": 16,
+   "high_advisories": "xlsx GHSA-4r6h-8v6p-xvw6 and GHSA-5pgg-2g8v-p4x9 only — both already covered by existing exceptions valid to 2027-01-06",
+   "dompurify_and_intlify_advisories": "absent after the upgrade",
+   "checker": "python tools/check_pnpm_audit_exceptions.py --audit frontend/audit-public.json --exceptions .github/audit-exceptions.yml -> 'Audit exceptions validated.' exit 0 on real data"
+  },
+  "frontend_tests": {
+   "command": "pnpm test:run (vitest run, full suite)",
+   "first_pass": "393/394 files, 3265 tests passed, duration 516.50s",
+   "single_failure": "src/components/admin/settings/__tests__/AdminAccessKeysSettings.i18n.spec.ts — ENOENT reading ../backend/internal/pkg/adminaccess/catalog.go, which was outside the copied verification tree (environment scope, not a dependency regression)",
+   "remedy": "copied backend/internal/pkg/adminaccess/catalog.go into the verification tree and re-ran that spec: 1 file / 4 tests passed, exit 0",
+   "effective_result": "394/394 files green with the patched dependencies"
+  },
+  "typecheck": "pnpm typecheck (vue-tsc --noEmit) exit 0, no diagnostics",
+  "production_build": "pnpm build (check:i18n + vue-tsc -b + vite build) exit 0, built in 2m17s; output written only inside the isolated NTFS copy (../backend/internal/web/dist there), the F: worktree's embedded dist was not touched; only the pre-existing chunk-size warning was emitted",
+  "authoritative_gate": "CI frontend-security (pnpm audit through the GitHub runner's registry) plus the CI frontend job on the pushed commit"
+ },
+ "usage_analysis": {
+  "dompurify": "all call sites use DOMPurify.sanitize(html) or the SVG profile; no SAFE_FOR_TEMPLATES option anywhere, so the advertised bypass preconditions are absent",
+  "vue-i18n": "no sanitizeTranslatedHtml usage in src; translations are not rendered as raw HTML through that helper",
+  "conclusion": "low practical exploitability, but the upgrade was still performed instead of accepting risk via exceptions"
+ },
+ "boundaries_observed": [
+  "no audit exception added, no workflow or test modified, no gate relaxed",
+  "no production deployment, no credential read, no model request",
+  "verification ran in an isolated NTFS copy; the F: worktree only received package.json and pnpm-lock.yaml",
+  "other sessions' uncommitted worktree files untouched"
+ ]
+}
