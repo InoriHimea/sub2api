@@ -314,6 +314,23 @@ describe('AccountUsageCell', () => {
     wrapper.unmount()
   })
 
+  // QUOTA-01d: the shared note must read the backend envelope from batched usage
+  // (the desktop list path) and stay quiet when the reading is fresh.
+  it('surfaces the freshness envelope from batched usage and stays quiet when fresh', async () => {
+    const requestBatchedUsage = vi.fn()
+    const wrapper = mount(AccountUsageCell, {
+      props: { account: makeAccount({ id: 98102, platform: 'anthropic', type: 'oauth' }), requestBatchedUsage,
+        batchedUsage: { five_hour: { utilization: 21 }, freshness: { status: 'stale', last_success_at: '2026-12-05T10:00:00Z', failure_count: 2 } }, batchedUsageLoading: false },
+      global: { stubs: { UsageProgressBar: true, AccountQuotaInfo: true } }
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="usage-freshness-note"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="usage-freshness-status"]').text()).toBe('admin.accounts.usageFreshness.stale')
+    await wrapper.setProps({ batchedUsage: { five_hour: { utilization: 21 }, freshness: { status: 'fresh' } } })
+    expect(wrapper.find('[data-testid="usage-freshness-note"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('renders eligible Ollama Cloud state and forwards query updates', async () => {
     const wrapper = mount(AccountUsageCell, {
       props: {

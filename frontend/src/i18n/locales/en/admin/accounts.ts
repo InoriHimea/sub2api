@@ -1789,6 +1789,17 @@ export default {
         estimatedTotalCost: 'Est. total ${cost}',
         estimatedTotalCostTooltip: 'Estimated total cost at 100% utilization, based on current window cost and utilization'
       },
+      usageFreshness: {
+        stale: 'Stale',
+        staleHint: 'The upstream refresh failed or the reading outlived its cache window. The figures shown are the last successful values, not live quota.',
+        unknown: 'Quota unknown',
+        unknownHint: 'No successful quota reading has been obtained for this account yet.',
+        estimated: 'Local estimate',
+        estimatedHint: 'This platform has no upstream quota API; the figures are estimated from local statistics.',
+        refreshing: 'Refreshing',
+        lastSuccess: 'Last success {time}',
+        failureCount: '{count} consecutive failures'
+      },
       openaiReferral: {
         available: 'Invites left',
         invite: 'Invite user',

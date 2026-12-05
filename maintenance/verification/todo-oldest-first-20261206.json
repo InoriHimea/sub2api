@@ -1,0 +1,173 @@
+{
+  "schema": 1,
+  "date_utc": "2026-12-06",
+  "objective": "从旧到新处理 TODO.md 中的待办任务",
+  "method": "Section order taken from the date in each TODO.md heading (grep '^## ' is the only directory). Each section classified as doable-now / owner-gated / already-complete, advanced where doable, and recorded with current-state evidence rather than earlier-session memory.",
+  "scope_note": "No production write, no credential read, no model request, no real credit consumed, no tag created or moved, no deployment. Upstream fetch used --no-tags so no local tag or branch was mutated.",
+  "sections_in_order": [
+    {"id": "HOUR-01", "date": "2026-11-06", "disposition": "gates re-verified; remaining item owner-gated"},
+    {"id": "SYNC-01", "date": "2026-11-07", "disposition": "advanced: upstream drift measured, conflict surface identified, provenance doc fixed, lock tracking corrected"},
+    {"id": "QUOTA-01", "date": "2026-11-10", "disposition": "advanced: 01d frontend freshness UI implemented and verified"},
+    {"id": "RELEASE-01", "date": "2026-11-10", "disposition": "status reconciled to the completed v0.2.27 deployment; remaining items owner-gated"},
+    {"id": "CD-05", "date": "2026-11-10", "disposition": "header reconciled; windows executed and verified"},
+    {"id": "CD-08", "date": "2026-11-11", "disposition": "closed by production use; activation permit remains owner-gated"},
+    {"id": "RESET-01", "date": "2026-11-13", "disposition": "already implemented; release owner-gated"},
+    {"id": "AG-RISK-01", "date": "2026-11-20", "disposition": "concluded, no open item"},
+    {"id": "DELIVERY-01", "date": "2026-11-21", "disposition": "only Bamboo system-error cleanup remains, needs owner webSudo"},
+    {"id": "ERR-429-529", "date": "2026-11-23", "disposition": "deployed defaults verified; causality observation and review item 3 owner-gated"},
+    {"id": "OPS-SEC-01", "date": "2026-11-23", "disposition": "owner-only credential revoke/rotate; not self-authorized"},
+    {"id": "CACHE-01", "date": "2026-11-24", "disposition": "advanced: retention mechanism located in source, discriminating hypothesis handed to owner"},
+    {"id": "PROVIDER-01", "date": null, "disposition": "certificate closed earlier; AWS Quick integration deferred by owner"}
+  ],
+  "hour01_gate_recheck": {
+    "released_fork_commit": "41f922845e0c6ac0d5e3674d281d2dc38dddb994",
+    "released_tag_object_on_origin": "0cc8569b9e580f11a20e9862782ae4a5bf85d892",
+    "hourly_files_present": [
+      "backend/internal/handler/admin/usage_hourly.go",
+      "backend/internal/service/usage_hourly.go",
+      "backend/internal/pkg/adminaccess/usage_hourly_test.go",
+      "backend/internal/server/routes/usage_hourly_test.go"
+    ],
+    "released_is_ancestor_of_head": true,
+    "commits_since_release": 8,
+    "migrations_diff_released_to_head": "empty",
+    "ent_schema_diff_released_to_head": "empty",
+    "sql_count_released": 305,
+    "sql_count_head": 305,
+    "permission": "usage.hourly.read at backend/internal/pkg/adminaccess/catalog.go:62, global scope, GET /usage/hourly only",
+    "conclusion": "next release still needs no migration approval and rolls back as a pure binary/image swap",
+    "remaining_owner_only": "dedicated real-consumer usage.hourly.read credential purpose plus closed-hour reconciliation"
+  },
+  "local_tag_shadowing": {
+    "problem": "a plain `git fetch upstream` imports upstream v0.2.x tags; git never overwrites an existing local tag of the same name, so the upstream tag permanently shadows the fork release tag and any local gate resolving the name compares the wrong baseline",
+    "observed_first_hand": "the first HOUR-01 recheck resolved local v0.2.27 to the upstream tree and wrongly reported the hourly files as absent",
+    "shadowed": [
+      {"name": "v0.2.23", "local_upstream_commit": "5af9afb588c4b014b3df9db7d4073af1f8ae01b6", "origin_fork_commit": "f38dce52be"},
+      {"name": "v0.2.24", "local_upstream_commit": "5c2982a81b", "origin_fork_commit": "67bf4862abce3193db20c49755dc6623d75ec643"},
+      {"name": "v0.2.27", "local_upstream_commit": "4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5", "origin_fork_commit": "41f922845e0c6ac0d5e3674d281d2dc38dddb994"}
+    ],
+    "not_shadowed": ["v0.2.23-1", "v0.2.23-2"],
+    "remedy_applied": "all gates this round resolve explicit SHAs; FORK.md step 1 now requires `git fetch --no-tags upstream` and documents the mechanism and the shadowed names",
+    "tags_mutated": false,
+    "local_tag_cleanup_left_to_owner": true
+  },
+  "sync01_upstream_tracking": {
+    "fetch_command": "git fetch --no-tags upstream main",
+    "latest_upstream_release_tag": "v0.2.27",
+    "newer_upstream_release": false,
+    "upstream_main_tip": "8cd45b9990521fbf343bc9eb0dfbd40b76b0ad81",
+    "intake_commit": "4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5",
+    "commits_after_intake": 208,
+    "files_changed": 429,
+    "insertions": 36667,
+    "deletions": 2271,
+    "distribution": {"backend/internal": 349, "frontend/src": 64, "backend/ent": 5, "backend/migrations": 2},
+    "lock_change": "upstream.lock.json commits_after_release 0 -> 208; intake_commit / intake_date / nearest_release unchanged, so this is tracking metadata and NOT an intake",
+    "next_intake_conflict_surface": {
+      "both_sides_modified": [
+        {"file": "backend/internal/service/account_usage_service.go", "upstream_lines_changed": 77, "fork_lines_since_release": "+128 -12 (QUOTA-01a/b/c)"},
+        {"file": "backend/internal/service/antigravity_quota_fetcher.go", "upstream_lines_changed": 9}
+      ],
+      "conclusion": "a merge will conflict; per-hunk semantic review is required, not taking one side",
+      "upstream_migrations_sql": 306,
+      "fork_migrations_sql": 305,
+      "new_upstream_migration": "243_ollama_cloud_channel_monitor_provider.sql (absent in HEAD)",
+      "new_upstream_migration_test": "ollama_cloud_platform_migration_test.go",
+      "upstream_ent_schema_changed": ["channel_monitor.go", "channel_monitor_request_template.go"],
+      "consequence": "the next intake is NOT zero-migration: it needs migration-hash approval and a data rollback plan",
+      "untouched_by_upstream": ["backend/internal/pkg/adminaccess/", "usage_hourly.go", "custom_admin_key_statistics.go", "custom_admin_key_openai.go", "api_key_auth_cache.go"]
+    },
+    "forkmd_fixes": [
+      "line 7 Intake provenance updated from the stale 6b4b37db4 (2026-11-09) to the current 4f41f253f (2026-12-04, v0.2.27); the old baseline is explicitly labelled history",
+      "line 31 fetch guidance changed to --no-tags with the shadowing mechanism, the observed shadowed names, and a requirement to resolve release baselines by explicit SHA or git ls-remote origin"
+    ],
+    "no_ci_gate_reads_forkmd_or_lock": true
+  },
+  "err429529_deployed_defaults": {
+    "verified_in_commit": "41f922845e0c6ac0d5e3674d281d2dc38dddb994",
+    "DefaultOpenAIOAuth429RetryWindowSeconds": 30,
+    "openai_oauth_429_retry_window_validation": "5..120",
+    "DefaultOverloadCooldownMinutes": 2,
+    "config_diff_release_to_head": "empty",
+    "saved_target_values_overwritten": false,
+    "remaining_owner_only": [
+      "whether v0.2.24 indirectly raised the probability of upstream limiting (needs comparable production windows)",
+      "review item 3: 503/529 Retry-After verbatim passthrough (<=7 days) vs the upstream 429 300s clamp"
+    ]
+  },
+  "cache01_retention_source_finding": {
+    "not_the_cause": "ops.cleanup.*_retention_days (default 30) apply only to error/system logs and minute/hourly metrics; ops_cleanup_service.go contains zero references to usage_logs",
+    "real_path": "DashboardAggregationService.maybeCleanupRetention -> requestRetentionDays(ctx) -> repo.CleanupUsageLogs(cutoff) (partition drop + batched DELETE)",
+    "citations": {
+      "requestRetentionDays": "backend/internal/service/dashboard_aggregation_service.go:413-441",
+      "cutoff": "backend/internal/service/dashboard_aggregation_service.go:377",
+      "read_failure_skips_cleanup": "backend/internal/service/dashboard_aggregation_service.go:368-373",
+      "scheduled_leader_lock": "backend/internal/service/dashboard_aggregation_service.go:443-456",
+      "repo_cleanup": "backend/internal/repository/dashboard_aggregation_repo.go:232",
+      "setting_key": "backend/internal/service/domain_constants.go:480"
+    },
+    "effective_days_precedence": "runtime setting ops_runtime_log_config JSON request_retention_days (0..3650) overrides config dashboard_aggregation.retention.usage_logs_days (default 90); dashboard_aggregation.enabled=false forces 0; missing setting falls back to config; a setting read failure skips the whole cleanup round and never shortens the window; 0 disables cleanup",
+    "cutoff_semantics": "GroupUsageTodayStart(now - days), aligned to whole days in the server-configured timezone",
+    "separate_manual_path": "UsageCleanupService tasks are created only from handler/admin/usage_handler.go:610; its recurring worker executes existing tasks and never creates retention tasks",
+    "discriminating_hypothesis_for_owner": "observation date 11-25 minus the 90-day default would be 08-27, so the default cannot explain an earliest raw row of 11-21; either request_retention_days/usage_logs_days is set to roughly 14, or the data itself starts around 11-21 (new DB, migration, or a manual cleanup task). One read-only check of those two values decides it; if 90, inspect usage_cleanup_tasks for a manual task and its created_by/time.",
+    "not_a_root_cause_candidate": "the retention window only limits how much history is observable; it does not change the cache-read numerator/denominator, so it cannot explain the low cache ratio"
+  },
+  "quota01d_frontend": {
+    "files": [
+      "frontend/src/types/index.ts (UsageFreshness interface + optional AccountUsageInfo.freshness)",
+      "frontend/src/components/account/UsageFreshnessNote.vue (new)",
+      "frontend/src/components/account/AccountUsageCell.vue (one shared render at the cell root, covering every platform branch)",
+      "frontend/src/i18n/locales/zh/admin/accounts.ts (+9 usageFreshness keys)",
+      "frontend/src/i18n/locales/en/admin/accounts.ts (+9 usageFreshness keys)",
+      "frontend/src/components/account/__tests__/UsageFreshnessNote.spec.ts (new, 11 cases)",
+      "frontend/src/components/account/__tests__/AccountUsageCell.spec.ts (+1 integration case)",
+      "Makefile (UsageFreshnessNote.spec.ts added to FRONTEND_CRITICAL_VITEST, 31 -> 32)"
+    ],
+    "display_contract": {
+      "fresh": "renders nothing, so the table stays quiet in the normal case",
+      "stale": "amber note plus the last-success timestamp and consecutive failure count; the title states the figures are retained last-success values, not live quota",
+      "unknown": "no successful reading ever obtained",
+      "estimated": "platform has no upstream quota API",
+      "refresh_in_flight": "takes precedence with a spinner; stale detail is kept while a refresh of a stale reading runs",
+      "last_error": "never rendered by the component, matching the backend scoped-key discipline; asserted by a dedicated test"
+    },
+    "verification": {
+      "targeted_specs": "3 files / 110 tests passed (note 11, cell 96, localeKeyCompleteness 3)",
+      "lint": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts -> clean, no output",
+      "typecheck": "vue-tsc --noEmit -> no diagnostics",
+      "build": "vite build succeeded in 1m04s (only the pre-existing >500kB chunk warning)",
+      "ci_critical_subset": "32 files / 626 tests passed in 46.13s",
+      "full_suite_after_fix": "two consecutive runs EXIT=0, 395/395 files, 3283/3283 tests, zero unhandled errors",
+      "copy": "D:/dev-cache/reset01-ui (NTFS; F: is exFAT)",
+      "install": "pnpm install --frozen-lockfile --prefer-offline, 1m17.9s",
+      "pnpm_version_caveat": "the copy resolved pnpm 10.33.4 rather than CI's 9.15.9; installed dompurify 3.5.1 and vue-i18n 11.4.25 match the security-upgraded lockfile resolution exactly, so dependency content is authoritative"
+    },
+    "full_suite_instability_investigation": {
+      "symptom": "with the new 395th file, three of four full runs were abnormal (1 failed test; 2 failed tests; all tests passing but 1 unhandled rejection; 1 failed test)",
+      "baseline": "HEAD without this round's frontend changes: 394 files / 3271 tests, EXIT=0, zero unhandled errors under the same load",
+      "exact_failure": "src/views/auth/__tests__/MCPOAuthAuthorizeView.spec.ts > MCP OAuth consent > renders the scope and permission pickers as themed custom dropdown panels: 'expected exactly one open dropdown portal for #mcp-consent-scope, got 2'",
+      "root_cause": "the spec's openDropdown helper waited a fixed 50ms for the jsdom leave transition (its own comment says two rAF frames); under full-suite parallel load the transition was still pending, leaving two portals. Adding a test file changes vitest's file scheduling/grouping and pushed this pre-existing fragile assertion over its threshold.",
+      "causal_exclusion": "that spec's module graph is entirely auth/common (Select.vue, TotpStepUpDialog.vue, useStepUp, stores/auth, api/mcp) and it mocks vue-i18n completely; it imports none of this round's runtime changes (@/types is a type-only import, erased at runtime)",
+      "fix": "replaced the fixed sleep with settlePortals(expected) polling until the DOM settles (25ms interval, 2s cap), waiting for prior panels to reach zero before opening and for exactly one after; the expect(portals.length).toBe(1) assertion and its message are preserved verbatim, with a comment stating only the timing assumption was removed",
+      "not_a_relaxation": true,
+      "secondary_observation": "one run reported an unhandled rejection from AccountsView.selectAllResults.spec.ts via useTableLoader.ts:59 (response undefined after teardown); it did not recur in the two green runs and is in a file this round did not touch",
+      "result": "auth spec 24/24 isolated after the fix; two consecutive full-suite runs fully green"
+    }
+  },
+  "still_owner_gated": [
+    "next release tag approval (re-confirm CI + Security Scan green on the exact tip at tag time) -> native Bamboo Release approval -> gateway3 window and acceptance -> sub2api3 window with the same immutable artifact, checking each target's saved 429/529 values are not overwritten",
+    "HOUR-01 dedicated real-consumer usage.hourly.read credential purpose plus closed-hour reconciliation",
+    "ERR-429-529 version-causality observation window and review item 3 decision",
+    "OPS-SEC-01 exposed Bitbucket credential revoke and rotate",
+    "CACHE-01 credential read plus natural-traffic observation window, and the one read-only retention-value check that decides the hypothesis above",
+    "Bamboo system error list cleanup (needs owner webSudo)",
+    "CD-08 agent activation permit on each restart",
+    "PROVIDER-01 AWS Quick private OAuth login, dedicated Gateway Key, catalog and single-user Sub2API acceptance, then real Chat/SSE/cancel/usage",
+    "optional local cleanup of the stale shadowing upstream tags (a tag mutation, so owner decision)"
+  ],
+  "not_done_and_why": {
+    "no_upstream_merge": "208 upstream commits conflict with the just-landed QUOTA-01 files and add a migration; an intake requires reviewed conflict handling plus full regression gates and is a separate authorized task, not implied by 'process the pending items'",
+    "no_production_access": "CACHE-01 retention values and ERR-429-529 causality need production reads/observation that are explicitly owner-authorized",
+    "no_tag_no_deploy": "release approvals are owner-only by contract"
+  }
+}

@@ -37,17 +37,32 @@ function render() {
   return wrapper
 }
 // The scope/permission pickers are common Select instances; their panels teleport to body.
-// Closed panels linger in the DOM until their leave transition ends (two rAF frames in jsdom),
-// so close any open panel first, wait it out, and expect exactly one portal afterwards.
+// Closed panels linger in the DOM until their leave transition ends (two rAF frames in jsdom).
+// A fixed sleep is not sufficient under full-suite parallel load: the transition can still be
+// pending when the assertion runs, leaving two portals. Poll until the DOM settles instead.
+// The assertion is unchanged and still requires EXACTLY ONE open portal — this only removes
+// the timing assumption, it does not relax what is being verified.
+async function settlePortals(expected: number, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs
+  let portals = document.body.querySelectorAll<HTMLElement>('.select-dropdown-portal')
+  while (portals.length !== expected && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 25))
+    await nextTick()
+    portals = document.body.querySelectorAll<HTMLElement>('.select-dropdown-portal')
+  }
+  return portals
+}
+
 async function openDropdown(wrapper: VueWrapper, id: string) {
   for (const trigger of wrapper.findAll('button[aria-haspopup="true"]')) {
     if (trigger.attributes('aria-expanded') === 'true') await trigger.trigger('click')
   }
   await nextTick()
-  await new Promise(resolve => setTimeout(resolve, 50))
+  // Wait for any previously opened panel to finish leaving before opening the next one.
+  await settlePortals(0)
   await wrapper.get(`#${id}`).trigger('click')
   await nextTick()
-  const portals = document.body.querySelectorAll<HTMLElement>('.select-dropdown-portal')
+  const portals = await settlePortals(1)
   expect(portals.length, `expected exactly one open dropdown portal for #${id}, got ${portals.length}`).toBe(1)
   return portals[0]
 }

@@ -1514,6 +1514,25 @@ export interface GrokBillingSummary {
   failed_windows?: string[]
 }
 
+// QUOTA-01c unified quota freshness envelope (backend UsageInfo.Freshness).
+// `fresh_until` is present only when the platform has a real upstream cache TTL;
+// header-sampled and locally estimated snapshots have no expiry contract, so age
+// must be judged from `last_success_at`. `failure_count` / `last_attempt_at` are
+// observed by the serving process only and reset on restart. Scoped admin keys
+// receive this envelope with `last_error` cleared.
+export interface UsageFreshness {
+  status: 'fresh' | 'stale' | 'unknown' | 'estimated'
+  source?: 'upstream_api' | 'passive_headers' | 'local_estimate'
+  last_success_at?: string | null
+  last_attempt_at?: string | null
+  fresh_until?: string | null
+  age_seconds?: number
+  failure_count?: number
+  last_error?: string
+  refresh_in_flight?: boolean
+  refresh_started_at?: string | null
+}
+
 export interface AccountUsageInfo {
   source?: 'passive' | 'active'
   updated_at: string | null
@@ -1567,6 +1586,10 @@ export interface AccountUsageInfo {
   error_code?: string
 
   error?: string            // usage 获取失败时的错误信息
+
+  // QUOTA-01c 统一新鲜度信封：区分新鲜上游读数、失败后保留的末次成功值（stale）、
+  // 从未成功（unknown）与本地估算（estimated），并暴露显式刷新是否进行中。
+  freshness?: UsageFreshness | null
 }
 
 // OpenAI Codex usage snapshot (from response headers)

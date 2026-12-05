@@ -566,6 +566,17 @@ export default {
         estimatedTotalCost: '预计总费用 ${cost}',
         estimatedTotalCostTooltip: '根据当前窗口费用和使用率估算达到 100% 使用率时的总费用'
       },
+      usageFreshness: {
+        stale: '已过期',
+        staleHint: '上游刷新失败或读数已超出缓存有效期，当前显示的是末次成功值，不代表实时额度。',
+        unknown: '额度未知',
+        unknownHint: '尚未成功获取过该账号的额度读数。',
+        estimated: '本地估算',
+        estimatedHint: '该平台没有上游额度接口，数值由本地统计估算。',
+        refreshing: '刷新中',
+        lastSuccess: '末次成功 {time}',
+        failureCount: '连续失败 {count} 次'
+      },
       openaiReferral: {
         available: '可邀请',
         invite: '邀请用户',

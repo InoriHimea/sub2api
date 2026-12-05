@@ -4,7 +4,7 @@
 
 - Downstream: <https://github.com/InoriHimea/sub2api>, a native GitHub fork of <https://github.com/Wei-Shaw/sub2api>.
 - `origin` is the downstream repository; `upstream` is the original repository.
-- Intake: official `main` at `6b4b37db43443b5e88e424fe3c69602cc3810dfb`, checked on 2026-11-09, `v0.2.20-1-g6b4b37db4`, complete non-shallow Git ancestry. Machine-readable provenance is in `upstream.lock.json`.
+- Intake: official `main` at `4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5` (official release `v0.2.27`), checked on 2026-12-04, complete non-shallow Git ancestry. Machine-readable provenance is in `upstream.lock.json`; the intake history is recorded below. The previous intake was `6b4b37db43443b5e88e424fe3c69602cc3810dfb` (`v0.2.20-1-g6b4b37db4`, checked 2026-11-09) and is history, not the current baseline.
 - The upstream license, attribution and branding assets are retained. Downstream source changes are not represented as official upstream releases.
 
 ## Ownership
@@ -28,7 +28,7 @@ Hourly aggregation is maintained directly in `backend/`, not by applying patches
 
 ## Upstream synchronization
 
-1. Fetch official refs with `git fetch upstream`. Record the exact candidate commit/release relative to `upstream.lock.json`; never build or deploy an unreviewed floating `main/latest` reference.
+1. Fetch official refs with `git fetch --no-tags upstream` (or an explicit refspec such as `git fetch --no-tags upstream refs/heads/main`). Record the exact candidate commit/release relative to `upstream.lock.json`; never build or deploy an unreviewed floating `main/latest` reference. **Always pass `--no-tags` when fetching `upstream` in a checkout that also carries fork release tags.** A plain `git fetch upstream` imports upstream's `v0.2.x` tags, and git never overwrites an existing local tag of the same name, so the upstream tag permanently shadows the fork release tag. Resolving `v0.2.27` by name then yields the upstream tree, which does not contain the fork's hourly aggregates or other downstream extensions, and any local provenance or migration gate silently compares the wrong baseline. Observed shadowed names in this checkout: `v0.2.23`, `v0.2.24`, `v0.2.27`. Resolve release baselines by explicit commit SHA, or from `git ls-remote origin 'refs/tags/<name>^{}'`, never from a bare local tag name.
 2. Merge a reviewed official commit into an isolated synchronization branch derived from downstream `main`. Preserve ancestry; stop on conflicts or regression failures instead of force-pushing or resetting maintained work.
 3. Compare each downstream extension with current native upstream behavior. Once upstream has an equivalent implementation proven against the contract, remove the duplicate downstream difference. Temporary bug workarounds remain separate from permanent features.
 4. Update the intake lock and `upstream-main` anchor through reviewable commits. Only fetch from `upstream`; do not push downstream commits there. Local `main` tracks `origin/main`.
