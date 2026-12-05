@@ -162,7 +162,26 @@
         "handler_admin": "go test -tags=unit ./internal/handler/admin/ -> ok 6.957s",
         "downstream_packages_ok": ["internal/handler", "internal/handler/admin", "internal/handler/dto", "internal/handler/quotaview", "internal/server", "internal/server/middleware", "internal/server/routes", "internal/pkg/adminaccess", "internal/repository"],
         "build": "go build ./... rc=0",
-        "vet": "go vet ./internal/service/ clean"
+        "vet": "go vet ./internal/service/ clean",
+        "service_unit_full": "go test -tags=unit ./internal/service/ -count=1 -> ok 334.910s",
+        "gofmt": "clean for internal/service/ and internal/handler/admin/"
+      },
+      "push": {
+        "commit": "f15c14caa452afb4b9feea81bbf9530689a0869d",
+        "paths": 9,
+        "transport": "GitHub Git Data API; every remote blob/tree/commit SHA equals the local one; ref update force=false",
+        "remote_main": "f15c14caa452afb4b9feea81bbf9530689a0869d",
+        "ci_run": 47541267883,
+        "security_scan_run": 47541267938,
+        "ci_conclusion": "success",
+        "ci_completed_at": "2026-12-05T16:33:13Z",
+        "ci_jobs_all_success": ["frontend", "test", "release-helpers", "golangci-lint", "shell"],
+        "security_scan_conclusion": "success",
+        "security_scan_completed_at": "2026-12-05T16:19:47Z",
+        "lint_remediation_verified_green": true,
+        "includes": "the golangci-lint errcheck remediation for the 05780f447e failure",
+        "not_deployed": true,
+        "no_new_tag": true
       }
     },
     "remaining_increments": [
