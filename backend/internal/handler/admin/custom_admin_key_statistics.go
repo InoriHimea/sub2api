@@ -211,6 +211,14 @@ func scopedUsageDTO(u *service.UsageInfo, p adminaccess.Policy, a *service.Accou
 		"is_banned":                 u.IsBanned,
 		"is_forbidden":              u.IsForbidden,
 	}
+	if u.Freshness != nil {
+		// QUOTA-01c: 受限 key 的白名单刻意不暴露原始上游错误文本（error/error_code
+		// 均不在表内），新鲜度信封沿用同一纪律：只给状态/时间/计数/刷新进行中，
+		// 抹掉 last_error。全权管理员路径直接序列化 UsageInfo，不受此限制。
+		safe := *u.Freshness
+		safe.LastError = ""
+		out["freshness"] = &safe
+	}
 	if p.AllowsAccount("accounts.identity.read", scopedAccountResource(a)) {
 		out["subscription_tier"] = u.SubscriptionTier
 		out["subscription_tier_raw"] = u.SubscriptionTierRaw

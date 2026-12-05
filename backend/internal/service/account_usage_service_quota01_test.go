@@ -42,9 +42,15 @@ func TestQuota01ForcedRefreshBypassesAnthropicSuccessCache(t *testing.T) {
 	if usage == nil {
 		t.Fatal("non-forced read returned no usage")
 	}
-	if cached, ok := svc.cache.apiCache.Load(account.ID); !ok {
+	cached, ok := svc.cache.apiCache.Load(account.ID)
+	if !ok {
 		t.Fatal("non-forced read dropped the cache entry")
-	} else if entry := cached.(*apiUsageCache); entry.err != nil {
+	}
+	entry, ok := cached.(*apiUsageCache)
+	if !ok {
+		t.Fatalf("unexpected cache entry type %T", cached)
+	}
+	if entry.err != nil {
 		t.Fatal("non-forced read replaced the success cache with an error")
 	}
 
@@ -53,11 +59,14 @@ func TestQuota01ForcedRefreshBypassesAnthropicSuccessCache(t *testing.T) {
 	if _, err := svc.getUsageForAccount(context.Background(), account, true); err == nil {
 		t.Fatal("forced refresh returned the cached success instead of re-fetching")
 	}
-	cached, ok := svc.cache.apiCache.Load(account.ID)
+	cached, ok = svc.cache.apiCache.Load(account.ID)
 	if !ok {
 		t.Fatal("forced refresh left no cache entry")
 	}
-	entry := cached.(*apiUsageCache)
+	entry, ok = cached.(*apiUsageCache)
+	if !ok {
+		t.Fatalf("unexpected cache entry type %T after refresh", cached)
+	}
 	if entry.err == nil {
 		t.Fatal("forced refresh did not record the fetch outcome")
 	}
@@ -99,7 +108,11 @@ func TestQuota01ForcedRefreshStillMergesConcurrentCallers(t *testing.T) {
 	if !ok {
 		t.Fatal("no cache entry after concurrent forced refreshes")
 	}
-	if entry := cached.(*apiUsageCache); entry.err == nil {
+	entry, ok := cached.(*apiUsageCache)
+	if !ok {
+		t.Fatalf("unexpected cache entry type %T", cached)
+	}
+	if entry.err == nil {
 		t.Fatal("concurrent forced refreshes did not record a fetch outcome")
 	}
 }

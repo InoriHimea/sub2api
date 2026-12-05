@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
@@ -80,6 +81,44 @@ func TestScopedAdminUsageProjectionKeepsPlatformQuotaAndHidesCosts(t *testing.T)
 	require.NotContains(t, string(raw), "SECRET")
 	require.NotContains(t, string(raw), "123")
 	require.NotNil(t, u.FiveHour.WindowStats, "裁剪不能更改共享缓存")
+}
+
+// QUOTA-01c: the freshness envelope must reach a scoped consumer (otherwise a
+// restricted key cannot tell a fresh reading from a retained stale one), while
+// the allowlist's existing discipline of withholding raw upstream error text is
+// preserved. Projection must not mutate the shared cached snapshot.
+func TestScopedAdminUsageProjectionExposesFreshnessWithoutRawError(t *testing.T) {
+	a := &service.Account{ID: 1, Platform: "openai", Type: "oauth", GroupIDs: []int64{1}}
+	now := time.Now().UTC()
+	u := &service.UsageInfo{
+		Error: "TOKEN_SECRET",
+		Freshness: &service.UsageFreshness{
+			Status:           service.UsageStatusStale,
+			Source:           service.UsageSourceUpstreamAPI,
+			LastSuccessAt:    &now,
+			FailureCount:     2,
+			LastError:        "upstream said TOKEN_SECRET",
+			RefreshInFlight:  true,
+			RefreshStartedAt: &now,
+		},
+	}
+	out := scopedUsageDTO(u, statisticsPolicy("accounts.usage.read"), a)
+	f, ok := out["freshness"].(*service.UsageFreshness)
+	require.True(t, ok, "freshness must be projected for a scoped consumer")
+	require.Equal(t, service.UsageStatusStale, f.Status)
+	require.Equal(t, service.UsageSourceUpstreamAPI, f.Source)
+	require.Equal(t, 2, f.FailureCount)
+	require.True(t, f.RefreshInFlight)
+	require.NotNil(t, f.LastSuccessAt)
+	require.Empty(t, f.LastError, "scoped allowlist must withhold raw upstream error text")
+	require.NotEmpty(t, u.Freshness.LastError, "projection must not mutate the shared snapshot")
+	raw, err := json.Marshal(out)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "SECRET")
+
+	// No envelope: the key stays absent rather than appearing as a null object.
+	bare := scopedUsageDTO(&service.UsageInfo{}, statisticsPolicy("accounts.usage.read"), a)
+	require.NotContains(t, bare, "freshness")
 }
 
 func TestScopedAdminOpenAIQuotaActionsAndIdentity(t *testing.T) {

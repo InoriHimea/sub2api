@@ -84,16 +84,89 @@
         "internal/server/routes/custom_admin_key_statistics_test.go"
       ],
       "new_negative_assertions": [
-        "read-only key entering POST quota/refresh -> 403",
-        "read-only GET usage?force=true -> 403",
-        "read-only batch force:true -> 403",
+        "middleware route gate: read-only key entering POST quota/refresh -> 403",
+        "handler-level scope denial returns 404 (account not found), not 403: read-only GET usage?force=true -> 404; read-only batch force:true -> 404",
         "service: read-only force -> 404; refresh key force fails on missing token, not 403"
-      ]
+      ],
+      "consistency_fixes": {
+        "commit": "05780f447eaf2792c8a61f20fcd77bdd31331b60",
+        "items": [
+          "routes negative expectations corrected 403 -> 404 for handler-level denial",
+          "scopedOpenAIQuota / scopedAdminStatistics accept a refresh grant for a plain read and propagate the chosen action via WithScopedAdminAccountOperation",
+          "the two internal OpenAI QueryUsage calls in getOpenAIUsage use usageAccessAction(force)",
+          "Codex snapshot persistence and both Grok scope checks accept read or refresh via scopedUsageReadOrRefresh / scopedUsageIDReadOrRefresh",
+          "existing tests updated to the new contract with explanatory comments (openai quota action matrix, identity/usage independence permission sets, scoped refresh-never-generates-model-requests now grants accounts.usage.refresh)"
+        ]
+      },
+      "final_verification": {
+        "packages_ok": ["internal/pkg/adminaccess", "internal/server/routes", "internal/handler/admin", "internal/repository"],
+        "service_unit_full": "go test -tags=unit ./internal/service/ -count=1 -> ok 313.378s",
+        "flaky_case": "TestCommandCodeGatewayPassesThroughCatalogProtocols failed once in the first full run, unrelated to this change (catalog protocol passthrough); passes in isolation and in the clean re-run",
+        "unit_tag_required": "go test without -tags=unit skips unit-tagged cases; the authoritative re-run must carry the tag"
+      },
+      "push": {
+        "transport": "GitHub Git Data API (git transport 443 reset, SSH 22 timeout)",
+        "commits": [
+          "0a94288b4a8dac36651a2654c319cf59334d574d (16 paths)",
+          "05780f447eaf2792c8a61f20fcd77bdd31331b60 (9 paths)"
+        ],
+        "remote_main": "05780f447eaf2792c8a61f20fcd77bdd31331b60",
+        "integrity": "every remote blob/tree/commit SHA equals the local one; ref update force=false",
+        "ci_run": 47537429813,
+        "security_scan_run": 47537429789,
+        "security_scan_conclusion": "success",
+        "ci_conclusion": "failure",
+        "ci_failed_job": "golangci-lint (145727885680)",
+        "ci_passed_jobs": ["test", "frontend", "shell", "release-helpers"],
+        "ci_failure_cause": "3 errcheck check-type-assertions issues: account_usage_service_quota01_test.go:47,60,102 unchecked cached.(*apiUsageCache)",
+        "ci_failure_remediation": "comma-ok assertions plus t.Fatalf on unexpected type (stricter, not a relaxation; no workflow or assertion weakening)",
+        "ci_log_archive": "D:/dev-cache/lint-47537429813.log",
+        "local_lint_available": false,
+        "manual_lint_audit": "backend/.golangci.yml enables depguard/errcheck/gosec/govet/ineffassign/staticcheck/unused; new files contain no single-value type assertions; removed the write-only encoded field to satisfy unused; go build ./... rc=0 and go vet ./internal/service/ clean"
+      }
+    },
+    "increment_c": {
+      "scope": "unified freshness envelope + observational refresh-in-flight + durable Antigravity quota with retain-on-failure",
+      "new_files": [
+        "backend/internal/service/account_usage_freshness.go",
+        "backend/internal/service/antigravity_quota_persistence.go",
+        "backend/internal/service/account_usage_quota01c_test.go"
+      ],
+      "envelope_fields": ["status", "source", "last_success_at", "last_attempt_at", "fresh_until", "age_seconds", "failure_count", "last_error", "refresh_in_flight", "refresh_started_at"],
+      "status_values": ["fresh", "stale", "unknown", "estimated"],
+      "source_values": ["upstream_api", "passive_headers", "local_estimate"],
+      "honesty_boundaries": [
+        "last_success_at is the last error-free snapshot time, never the failure moment",
+        "fresh_until is only emitted when the platform has a real upstream cache TTL; header-sampled and estimated snapshots have no expiry contract, so a good passive sample is not marked stale after the 3-minute active-probe window",
+        "failure_count and last_attempt_at are observed by this process only, not persisted; a restart resets them and they are never presented as history",
+        "last_error reuses sanitizeUpstreamErrorMessage and is cut on a UTF-8 rune boundary at 1024 bytes",
+        "refresh_in_flight is observational: it never merges, gates or rejects a request; concurrency stays bounded by the existing singleflight",
+        "the in-flight mark is cleared before deriving the refresh's own envelope, with a deferred cleanup as a panic safety net"
+      ],
+      "dispatch_refactor": "getUsageForAccount keeps the authorization and nil-guard order, then marks in-flight, calls dispatchUsageForAccount (the original per-platform body, semantics verbatim), records the observation and derives the envelope; the passive path derives the envelope without recording an attempt",
+      "antigravity_persistence": {
+        "extra_keys": ["antigravity_quota_snapshot", "antigravity_quota_snapshot_at"],
+        "writes_only": "clean readings that carry figures; error / error_code / is_forbidden / figure-less readings never overwrite the last good values, so a transient ban is not resurrected after a restart",
+        "change_detection": "figures-only digest (SampledAt cleared before serialization), so an unchanged reading is not rewritten just because its sample time moved",
+        "write_amplification": "bounded by the existing cache TTL plus singleflight; no per-request write",
+        "retain_on_failure": "fills only fields the degraded response lacks, never clears the error, and feeds the persisted sample time to the envelope so it reports stale rather than zero",
+        "deliberately_not_done": "the live cache is NOT seeded from storage; a restart still probes upstream instead of serving stored figures as fresh"
+      },
+      "api_exposure": {
+        "full_admin": "response.Success serializes *service.UsageInfo directly, so freshness reaches GET /accounts/:id/usage and the batch endpoint without a DTO change",
+        "scoped_keys": "scopedUsageDTO is an explicit allowlist that already withholds error/error_code; freshness is projected with last_error cleared, keeping that discipline, and the projection does not mutate the shared cached snapshot"
+      },
+      "tests": "15 new unit-tagged cases in account_usage_quota01c_test.go plus TestScopedAdminUsageProjectionExposesFreshnessWithoutRawError in handler/admin",
+      "verification": {
+        "quota01_subset": "go test -tags=unit ./internal/service/ -run TestQuota01 -> ok 11.325s (includes 01a/01b cases)",
+        "handler_admin": "go test -tags=unit ./internal/handler/admin/ -> ok 6.957s",
+        "downstream_packages_ok": ["internal/handler", "internal/handler/admin", "internal/handler/dto", "internal/handler/quotaview", "internal/server", "internal/server/middleware", "internal/server/routes", "internal/pkg/adminaccess", "internal/repository"],
+        "build": "go build ./... rc=0",
+        "vet": "go vet ./internal/service/ clean"
+      }
     },
     "remaining_increments": [
-      "unified freshness envelope (status/last_success_at/last_attempt_at/failure_count/last_error) exposed in the usage DTO and UI, following the upstream_billing_probe snapshot pattern",
-      "persist Antigravity quota (currently memory-only, lost on restart)",
-      "expose a refresh-in-flight state",
+      "surface the freshness envelope in the frontend (staleness badge / last-success time / refresh-in-flight indicator in AccountsView.vue); the backend contract and API exposure are complete, the UI is not",
       "measure read/refresh delay before evaluating any push channel"
     ]
   },

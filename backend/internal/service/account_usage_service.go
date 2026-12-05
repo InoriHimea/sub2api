@@ -137,14 +137,17 @@ const (
 
 // UsageCache 封装账户使用量相关的缓存
 type UsageCache struct {
-	apiCache          sync.Map           // accountID -> *apiUsageCache
-	windowStatsCache  sync.Map           // windowStatsCacheKey -> *windowStatsCache
-	antigravityCache  sync.Map           // accountID -> *antigravityUsageCache
-	apiFlight         singleflight.Group // 防止同一账号的并发请求击穿缓存（Anthropic）
-	antigravityFlight singleflight.Group // 防止同一 Antigravity 账号的并发请求击穿缓存
-	openAIProbeCache  sync.Map           // accountID -> time.Time
-	grokProbeCache    sync.Map           // accountID -> last billing probe attempt
-	codexProbeFlight  singleflight.Group // collapse concurrent Codex probes for one account (QUOTA-01)
+	apiCache               sync.Map           // accountID -> *apiUsageCache
+	windowStatsCache       sync.Map           // windowStatsCacheKey -> *windowStatsCache
+	antigravityCache       sync.Map           // accountID -> *antigravityUsageCache
+	apiFlight              singleflight.Group // 防止同一账号的并发请求击穿缓存（Anthropic）
+	antigravityFlight      singleflight.Group // 防止同一 Antigravity 账号的并发请求击穿缓存
+	openAIProbeCache       sync.Map           // accountID -> time.Time
+	grokProbeCache         sync.Map           // accountID -> last billing probe attempt
+	codexProbeFlight       singleflight.Group // collapse concurrent Codex probes for one account (QUOTA-01)
+	refreshInFlight        sync.Map           // accountID -> *usageRefreshState (QUOTA-01c, observational)
+	usageObservations      sync.Map           // accountID -> *usageObservation (QUOTA-01c, process-local)
+	antigravityLastSuccess sync.Map           // accountID -> *cachedAntigravitySnapshot (QUOTA-01c durable copy)
 }
 
 // NewUsageCache 创建 UsageCache 实例
@@ -286,6 +289,11 @@ type UsageInfo struct {
 
 	// 获取 usage 时的错误信息（降级返回，而非 500）
 	Error string `json:"error,omitempty"`
+
+	// Freshness 是 QUOTA-01c 的统一新鲜度信封：区分「新鲜上游读数」「失败后保留的
+	// 末次成功值」「从未成功」「本地估算」，并暴露显式刷新是否进行中。派生自快照与
+	// 进程内观测，不改变任何采集/缓存/授权/失败保留行为。
+	Freshness *UsageFreshness `json:"freshness,omitempty"`
 }
 
 // ClaudeUsageWindow Anthropic /api/oauth/usage 返回的单个用量窗口
@@ -444,6 +452,26 @@ func (s *AccountUsageService) getUsageForAccount(ctx context.Context, account *A
 	if account == nil {
 		return nil, fmt.Errorf("account is required")
 	}
+
+	// QUOTA-01c: 授权与 nil 守卫顺序不变；下面只做观测与信封派生。显式刷新登记为
+	// in-flight（仅观测，不合并/不拒绝请求，并发仍由既有 singleflight 约束），并在
+	// 派生信封前清除，使本次刷新自己的响应不会自称仍在刷新。defer 兜底 panic 泄漏。
+	cleanup := func() {}
+	if forceProbe {
+		cleanup = s.markUsageRefresh(account.ID)
+	}
+	defer cleanup()
+
+	usage, err := s.dispatchUsageForAccount(ctx, account, forceProbe)
+	cleanup()
+	done := time.Now()
+	s.observeUsageOutcome(account.ID, usage, err, done)
+	s.attachUsageFreshness(account, usage, err, done)
+	return usage, err
+}
+
+// dispatchUsageForAccount 是原 getUsageForAccount 的分平台派发体，语义逐字保留。
+func (s *AccountUsageService) dispatchUsageForAccount(ctx context.Context, account *Account, forceProbe bool) (*UsageInfo, error) {
 	accountID := account.ID
 
 	// Dedicated UI load-test accounts must remain fully interactive without ever
@@ -751,6 +779,8 @@ func (s *AccountUsageService) getPassiveUsageForAccount(ctx context.Context, acc
 		applySyntheticWindowStats(info, account.Extra)
 	}
 
+	// QUOTA-01c: 被动读取不运行采集，故只派生信封、不记录 attempt。
+	s.attachUsageFreshness(account, info, nil, time.Now())
 	return info, nil
 }
 
@@ -1288,6 +1318,9 @@ func (s *AccountUsageService) getAntigravityUsage(ctx context.Context, account *
 		if err != nil {
 			degraded := buildAntigravityDegradedUsage(err)
 			enrichUsageWithAccountError(degraded, account)
+			// QUOTA-01c: 失败时保留末次成功额度（进程内或落盘快照），只填补降级
+			// 响应缺失的字段，绝不清除错误本身；信封据此标 stale 而非归零。
+			s.retainAntigravityQuotaOnFailure(account, degraded)
 			s.cache.antigravityCache.Store(account.ID, &antigravityUsageCache{
 				usageInfo: degraded,
 				timestamp: time.Now(),
@@ -1300,6 +1333,11 @@ func (s *AccountUsageService) getAntigravityUsage(ctx context.Context, account *
 			usageInfo: fetchResult.UsageInfo,
 			timestamp: time.Now(),
 		})
+		// QUOTA-01c: 成功读数落盘，使重启后仍可在失败时保留末次成功值。写入受
+		// 既有 TTL＋singleflight 约束，且快照未变化时跳过，不产生每请求写放大。
+		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		s.persistAntigravitySnapshot(persistCtx, account, fetchResult.UsageInfo)
+		persistCancel()
 		return fetchResult.UsageInfo, nil
 	})
 
