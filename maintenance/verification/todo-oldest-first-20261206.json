@@ -4,6 +4,34 @@
   "objective": "从旧到新处理 TODO.md 中的待办任务",
   "method": "Section order taken from the date in each TODO.md heading (grep '^## ' is the only directory). Each section classified as doable-now / owner-gated / already-complete, advanced where doable, and recorded with current-state evidence rather than earlier-session memory.",
   "scope_note": "No production write, no credential read, no model request, no real credit consumed, no tag created or moved, no deployment. Upstream fetch used --no-tags so no local tag or branch was mutated.",
+  "authoritative_ci": {
+    "commit": "31d60745a570e7a88020cd03e210e639632c8e7e",
+    "paths": 13,
+    "transport": "GitHub Git Data API; every remote blob/tree/commit SHA equals the local one; ref update force=false",
+    "ci_run": 47551202631,
+    "ci_conclusion": "success",
+    "ci_completed_at": "2026-12-05T18:14:29Z",
+    "ci_jobs_all_success": ["shell", "frontend", "golangci-lint", "release-helpers", "test"],
+    "security_scan_run": 47551202599,
+    "security_scan_conclusion": "success",
+    "security_scan_completed_at": "2026-12-05T18:02:11Z",
+    "security_scan_jobs_all_success": ["frontend-security", "backend-security"],
+    "main_equals_origin_main": true,
+    "not_deployed": true,
+    "no_new_tag": true,
+    "release_gate_note": "this is the code head carrying QUOTA-01d; a later doc-only commit recording this result is not chased, per the termination rule already recorded in the ledger"
+  },
+  "ledger_commit_boundary": {
+    "committed_todo_lines": 16,
+    "committed_todo_headers_replaced": ["QUOTA-01", "CD-05"],
+    "left_uncommitted_in_worktree": [
+      "the four QUOTA-01d verification/summary lines: their diff unit also removes the old RELEASE-01 header, whose replacement sits in a different unit mixed with the pre-existing OPS-SEC-01 section, so taking either unit alone would break the ledger",
+      "the CACHE-01, PROVIDER-01 and ERR-429-529 status lines and the gateway3 certificate lines: same mixed-unit entanglement with other sessions' uncommitted history",
+      "the OPS-SEC-01 section itself and its new status line: pre-existing other-session content"
+    ],
+    "why_safe": "every fact in those lines is also recorded in this committed evidence file; no other session's work was taken, overwritten or deleted",
+    "verification": "git show of the commit lists exactly 16 added lines, all authored this round, plus the two header replacements; the OPS-SEC-01 section count is 0 in HEAD and 1 in the worktree"
+  },
   "sections_in_order": [
     {"id": "HOUR-01", "date": "2026-11-06", "disposition": "gates re-verified; remaining item owner-gated"},
     {"id": "SYNC-01", "date": "2026-11-07", "disposition": "advanced: upstream drift measured, conflict surface identified, provenance doc fixed, lock tracking corrected"},
