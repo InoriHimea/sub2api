@@ -18,7 +18,7 @@
 - 2026-12-05 提交 `7b7b7f0ddd`（RESET-01a/b + 证据 + 账本）**已推送 main**（同样经 Git Data API 逐对象复刻，blob/tree/commit SHA 与本地全等）；触发 CI run 47497049256 与 Security Scan 47497049260，已挂 watcher 等 CI 终态（Scan 在前端依赖升级落地前仍会因同一对公告失败，属已知）。提交卫生说明：该提交顺带纳入了 DELIVERY-01 节 4 行**此前未提交**的历史记录（MERGED 状态、Remaining、superseded、v0.2.24 live feedback）——它们与本轮新增行在 HEAD→工作区 diff 中属同一连续块，无法按行拆分；内容逐字保留、未覆盖或改写任何会话进展，工作区其余未提交文件不动。
 - 2026-12-05 环境教训：`F:` 为 **exFAT**（不支持 pnpm 硬链接/符号链接），前端安装与 lockfile 重生成必须在 NTFS 副本（`D:/dev-cache/…`，pnpm store 同在 D:）执行；在 F: 直接跑 `pnpm install --lockfile-only` 长时间无产出。副本需同时带 `docs/legal`（前端以 `?raw` 相对路径导入）。
 
-## [Deployed in v0.2.24 / real-consumer acceptance pending] HOUR-01 Additive hourly usage aggregates (2026-11-06)
+## [Deployed in v0.2.27 / real-consumer acceptance pending] HOUR-01 Additive hourly usage aggregates (2026-11-06)
 
 - Goal: UTC hour × nullable group × requested-model aggregates with exact additive request/token/cost/duration statistics for sub-day and longer-window consumers.
 - Contract and detailed implementation acceptance: docs/usage-hourly.md and openspec/changes/add-hourly-usage-aggregates/. Collector/storage/UI changes are owned by the downstream consumer, not duplicated here.
@@ -31,7 +31,7 @@
 - 2026-12-05 门禁复核（只读）：hourly 路由与权限代码已在现役 v0.2.24（`67bf4862a`）中——`git ls-tree` 确认 handler/service/repository/usagestats/adminaccess/routes 六处文件均在该提交，故「先部署 hourly 路由」不再是前置。迁移兼容复核：`67bf4862a`→HEAD(`1cc989f97`) 的 `backend/migrations` 与 `backend/ent/schema` diff 均为空，两侧各 305 个 SQL → 下一版无待批迁移、无 schema 变更，回滚为纯二进制/镜像（无需迁移哈希审批或 DB 降级）。回滚材料实测：gateway3 现役镜像 `0.2.24-67bf4862abce` healthy，保留 `0.2.23-2`/`0.2.23-1` 回滚镜像与独立 PG18/Redis8；sub2api3 active/NRestarts0、`/proc/<pid>/exe` 与 ExecStart 一致、journal manifest v0.2.24/`67bf4862a` activated=true、`/opt/sub2api/sub2api.previous` 与 `/var/backups/sub2api`（root:root 0750，两份 `sub2api-pre-*.dump` root 0600）齐备。
 - 仍开放（须本人授权）：专用真实消费者 `usage.hourly.read` 凭据用途 + 关账小时对账；不复用旧四路径统计身份，不重复 Test 初始化。证据：`maintenance/verification/release-gates-cert-precheck-20261205.json`。
 
-## [v0.2.27 merged / main CI+Scan GREEN at c54faa106f / tag & windows pending] SYNC-01 Upstream synchronization and release provenance gates (2026-11-07)
+## [v0.2.27 DUAL PRODUCTION DEPLOYMENT COMPLETE 2026-12-05 / both targets verified] SYNC-01 Upstream synchronization and release provenance gates (2026-11-07)
 
 - Goal: track official upstream and reproducibly identify maintained downstream source, rather than rebuilding a permanent patch collection.
 - Acceptance: reviewed commit/release intake and conflict handling; regression failures stop synchronization; artifacts identify immutable fork commit/compiler and independent digests. Inherited workflows are not assumed to be configured downstream CI.
@@ -54,6 +54,8 @@
 - 2026-12-05 收尾：门禁记录提交 `ee3e4a3a34`（仅账本+证据）推送后 **CI 47500975442 与 Security Scan 47500975444 同样全 success**（CI 5 job + Scan 2 job）。本轮共 4 提交：`cea424880` 交付编排器加固、`7b7b7f0dd` RESET-01a/b、`c54faa106` 前端安全升级、`ee3e4a3a3` 门禁记录；local main = origin/main，其他会话未提交文件原样保留，745MB NTFS 验证副本已清理（8 份日志留在 `D:/dev-cache/secfix-*.log` 与 `reset01-service-test.log`）。**tag 规则：打 tag 前对当时精确 main tip 重新确认 CI + Security Scan 双绿**（纯账本/证据提交不改变代码，但仍以该 tip 的实际 run 为准），tag 本身须本人批准。
 - 2026-12-05 最终确认：收尾提交 `f51fdf410e`（仅本账本 2 行）推送后 **CI 47502282211 全 5 job success + Security Scan 47502282262 全 2 job success**。本行落盘会再产生一个纯账本 tip，按上述 tag 规则在打 tag 前对当时精确 tip 重新确认双绿即可，不再为记录本身追加提交循环。本轮助手侧可执行工作到此结束，剩余全部为本人批准/操作项（见上一条清单）。
 - 2026-12-05 本轮遗留（全部须本人批准/操作，助手不自行扩权）：①批准下一版 tag → Bamboo 原生 Release 审批 → gateway3 窗口验收 → sub2api3 窗口（同一不可变制品，逐目标核对有效 429/529 设置不覆盖已保存值）；②**6 天内**续期/重分发 gateway3 的 netbird+gateway 通配符证书（2026-12-11T15:20:54Z 到期，影响 magpie-gw3/scanner/sub2api-jp-pool/sub2api-mig）；③HOUR-01 专用真实消费者 `usage.hourly.read` 凭据用途授权 + 关账小时对账；④ERR-429-529 评审复核③（503/529 Retry-After 原样透传 vs 上游 429 300s 钳制）取舍；⑤OPS-SEC-01 暴露凭据撤销/轮换；⑥CACHE-01 观察窗口批准（只观察自然流量，不关已见效开关）；⑦DELIVERY-01 可选：pins 阶段改用 VM 本地 pins 文件（改动 intake 验证契约，须批准）或每次导出管理员 cookie；Bamboo 系统错误列表 3 条 GET 残留需 webSudo 后清理；⑧QUOTA-01 按原决定待发布交付后再启；RESET-01 前端 0 阈值提示为可选项；PROVIDER-01 AWS Quick 真实联调仍延期。
+- 2026-12-05 **v0.2.27 双目标生产部署已完成**（本人批准 tag＋原生审批；gateway3 result 42237970、sub2api3 result 42237971 均 FINISHED+SUCCESS；journal `succeeded`、六阶段全 0、两 selector UNAPPROVED、零迁移执行、两目标有效 429/529 已保存值未被覆盖）。**全过程 26 条事件行已逐字归档至 [TODO-m.md「RELEASE-01 v0.2.27 双目标生产部署完成（2026-12-05）」](TODO-m.md)**，含 tag/构建/资产 digest、Nexus 504 与分块续传回退、控制器复用实测、REST 五 pin、intake #8、version 42074120、两窗口回执与备份 sha。
+- 2026-12-05 **保留的可复用契约更正（后续发布直接用）**：①Bamboo 12.1.13 **计划变量有 REST 资源**——`GET/POST …/plan/<PLAN>/variables`、`GET/PUT/DELETE …/variables/<name>`（OPTIONS 实测 Allow 含 PUT/POST），故 intake 五 pin **可用 PAT 写入＋逐项与整表精确回读**，无需管理员浏览器 cookie；`cmd_pins` 改走 REST 为 DELIVERY-01 后续增量。②Nexus github-group 对 ~128MB release 资产持续 **504**、`gh release download` 会 **unexpected EOF**，回退＝**分块 Range 可续传下载**（逐块重试＋终态 size/sha 双等于 publisher digest）＋固定主机键 SCP＋用编排器自身 `parse_sha256_file`/`read_bundle_manifest`/`save_state` 落盘。③控制器身份只覆盖 `CONTROLLER_FILES` 九文件，`release_delivery.py` 不在其中——**改编排器不必重装控制器，但必须单独安装新编排器**（本次旧版保留于 `delivery/release_delivery.py.pre-v0227-224b8c7a`）。
 
 ## [Planned / deferred until current tests finish] QUOTA-01 Account quota freshness and refresh (2026-11-10)
 
@@ -427,7 +429,7 @@
 - Fix commit 73a54051e pushed: go.mod pins go1.27.4 (local govulncheck: 0 affecting vulnerabilities), backend-ci/security-scan/release workflows gate go1.27.4, Grok fixture assertions aligned to representative-failure contract (429 outranks later 500/credential failure; redacted message kept; rate_limit_error type), errcheck/staticcheck/stale-count fixed. Local: targeted handler tests 6.2–6.7s pass, GroupResolution passes, scan success on 43893359532. CI 43893359199 watching; then tag release per fork-release.yml, staged gateway3→sub2api3 separate windows.
 
 
-## [Implemented locally 2026-12-05 / release & UI hint pending] RESET-01 Auto-reset window disable and expiry-driven consumption (2026-11-13)
+## [Deployed in v0.2.27 2026-12-05 / frontend 0-threshold hint optional] RESET-01 Auto-reset window disable and expiry-driven consumption (2026-11-13)
 
 - User decision: OpenAI auto-reset stays config-only for now (pro accounts have no 5h limit, so an interim 5h threshold of 1.0 is acceptable); the two small enhancements below are recorded for later implementation, explicitly not urgent.
 - Background verified against deployed v0.2.19 (`openai_quota_auto_reset.go` blob 0b264617bbf580e3a4ae44d8c63a20afec85aaa6): trigger is `reset5h || reset7d` where each window fires at `utilization >= threshold`; valid threshold range is 0.001-1.0 with no per-window disable, so a fully consumed 5h window still redeems one credit (bounded to one per 5h cycle by the cycle-hash idempotency key).
