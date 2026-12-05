@@ -67,8 +67,14 @@ func (h *AccountHandler) scopedAdminStatistics(c *gin.Context) bool {
 	// QUOTA-01: force=true is an explicit upstream refresh, not a read. A scoped
 	// key holding only accounts.usage.read must not be able to trigger collection.
 	usageFamily := action == "accounts.usage.read"
-	if usageFamily && c.Request.Method == "GET" && c.Query("force") == "true" {
-		action = "accounts.usage.refresh"
+	if usageFamily {
+		if c.Request.Method == "GET" && c.Query("force") == "true" {
+			action = "accounts.usage.refresh"
+		} else if p := adminaccess.RestrictedFromContext(c.Request.Context()); p != nil &&
+			len(p.Policy.RulesFor("accounts.usage.read")) == 0 && len(p.Policy.RulesFor("accounts.usage.refresh")) > 0 {
+			// A refresh grant implies read access to the snapshot it produces.
+			action = "accounts.usage.refresh"
+		}
 	}
 	if strings.HasSuffix(path, "/batch") {
 		var req BatchUsageRequest

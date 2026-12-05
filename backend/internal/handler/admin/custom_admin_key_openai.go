@@ -73,9 +73,13 @@ func (h *OpenAIOAuthHandler) scopedOpenAIQuota(c *gin.Context, refresh bool) {
 		return
 	}
 	// QUOTA-01: reading a snapshot and triggering an upstream refresh are separate
-	// actions, so a read-only scoped key cannot cause collection.
+	// actions, so a read-only scoped key cannot cause collection. A refresh grant
+	// implies read access to the snapshot it produces.
 	action := "openai.quota.read"
 	if refresh {
+		action = "openai.quota.refresh"
+	} else if p := adminaccess.RestrictedFromContext(c.Request.Context()); p != nil &&
+		len(p.Policy.RulesFor("openai.quota.read")) == 0 && len(p.Policy.RulesFor("openai.quota.refresh")) > 0 {
 		action = "openai.quota.refresh"
 	}
 	if !h.scopedOpenAIAllowed(c, id, action, true) {
@@ -85,6 +89,8 @@ func (h *OpenAIOAuthHandler) scopedOpenAIQuota(c *gin.Context, refresh bool) {
 		response.Error(c, 503, "账户额度服务不可用")
 		return
 	}
+	// The service re-checks scope with this action, so it must match the gate.
+	c.Request = c.Request.WithContext(service.WithScopedAdminAccountOperation(c.Request.Context(), action))
 	u, err := h.quotaService.QueryUsage(c.Request.Context(), id)
 	if err != nil {
 		scopedOpenAIError(c, err)

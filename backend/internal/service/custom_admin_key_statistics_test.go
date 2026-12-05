@@ -269,7 +269,10 @@ func TestScopedAdminOpenAIUsageRefreshNeverGeneratesModelRequests(t *testing.T) 
 			svc := &AccountUsageService{accountRepo: repo, openAIQuotaService: quota, cache: NewUsageCache()}
 			ctx := context.Background()
 			if tc.restricted {
-				ctx = scopedStatisticsServiceContext("accounts.usage.read")
+				// QUOTA-01 (2026-12-05): this test drives an explicit refresh
+				// (force=true), which now requires the refresh action rather than
+				// the read action it used to be granted here.
+				ctx = scopedStatisticsServiceContext("accounts.usage.refresh")
 			}
 			if tc.full {
 				ctx = adminaccess.WithPrincipal(ctx, &adminaccess.Principal{Policy: adminaccess.Policy{FullAccess: true}})

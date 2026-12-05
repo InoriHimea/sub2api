@@ -246,7 +246,7 @@ func (s *GrokQuotaService) probeUsage(ctx context.Context, accountID int64) (*Gr
 func (s *GrokQuotaService) ProbeBilling(ctx context.Context, accountID int64) (*GrokQuotaProbeResult, error) {
 	// 每个调用者在加入共享查询前独立验权，不能继承任务发起者的范围。
 	if s != nil {
-		if err := scopedAccountIDAccess(ctx, s.accountRepo, accountID, "accounts.usage.read", false); err != nil {
+		if err := scopedUsageIDReadOrRefresh(ctx, s.accountRepo, accountID, false); err != nil {
 			return nil, err
 		}
 	}
@@ -550,7 +550,7 @@ func (s *GrokQuotaService) loadGrokOAuthAccount(ctx context.Context, accountID i
 	if account == nil {
 		return nil, infraerrors.New(http.StatusNotFound, "GROK_QUOTA_ACCOUNT_NOT_FOUND", "account not found")
 	}
-	if err := scopedAccountAccess(ctx, s.accountRepo, account, "accounts.usage.read", false); err != nil {
+	if err := scopedUsageReadOrRefresh(ctx, s.accountRepo, account, false); err != nil {
 		return nil, err
 	}
 	if account.Platform != PlatformGrok {

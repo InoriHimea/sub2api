@@ -400,6 +400,31 @@ func batchUsageErrorMessage(err error) string {
 	return err.Error()
 }
 
+// usageAccessAction names the action an explicit refresh needs (QUOTA-01). It is
+// also propagated to internal quota reads so a refresh-only grant stays usable.
+func usageAccessAction(force bool) string {
+	if force {
+		return "accounts.usage.refresh"
+	}
+	return "accounts.usage.read"
+}
+
+// scopedUsageReadOrRefresh accepts a read grant or a refresh grant (QUOTA-01):
+// refreshing implies reading and persisting the snapshot it produces.
+func scopedUsageReadOrRefresh(ctx context.Context, repo AccountRepository, account *Account, parent bool) error {
+	if err := scopedAccountAccess(ctx, repo, account, "accounts.usage.read", parent); err == nil {
+		return nil
+	}
+	return scopedAccountAccess(ctx, repo, account, "accounts.usage.refresh", parent)
+}
+
+func scopedUsageIDReadOrRefresh(ctx context.Context, repo AccountRepository, id int64, parent bool) error {
+	if err := scopedAccountIDAccess(ctx, repo, id, "accounts.usage.read", parent); err == nil {
+		return nil
+	}
+	return scopedAccountIDAccess(ctx, repo, id, "accounts.usage.refresh", parent)
+}
+
 // checkUsageAccess authorizes a usage read. A refresh grant implies read access
 // to the snapshot it produces, but a read-only grant never allows force.
 func checkUsageAccess(ctx context.Context, repo AccountRepository, account *Account, force bool) error {
@@ -834,7 +859,7 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 		if adminaccess.RestrictedFromContext(ctx) != nil {
 			// 受限额度读取只调用额度 API，不生成 /responses 合成请求或消费重置次数。
 			if s.openAIQuotaService != nil {
-				if quotaUsage, err := s.openAIQuotaService.QueryUsage(WithScopedAdminAccountOperation(ctx, "accounts.usage.read"), account.ID); err == nil {
+				if quotaUsage, err := s.openAIQuotaService.QueryUsage(WithScopedAdminAccountOperation(ctx, usageAccessAction(force)), account.ID); err == nil {
 					updates := buildOpenAIAutoResetUsageUpdates(quotaUsage, now)
 					if account.IsShadow() {
 						updates = buildCodexSparkWindowExtraUpdates(quotaUsage, now)
@@ -853,7 +878,7 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 			// parent account.  The result is written to the shadow row's own codex_*
 			// Extra keys and immediately reflected in the returned UsageInfo.
 			if s.openAIQuotaService != nil {
-				if quotaUsage, err := s.openAIQuotaService.QueryUsage(WithScopedAdminAccountOperation(ctx, "accounts.usage.read"), account.ID); err == nil {
+				if quotaUsage, err := s.openAIQuotaService.QueryUsage(WithScopedAdminAccountOperation(ctx, usageAccessAction(force)), account.ID); err == nil {
 					if updates := buildCodexSparkWindowExtraUpdates(quotaUsage, now); hasOpenAIQuotaObservation(updates) {
 						mergeAccountExtra(account, updates)
 						s.persistOpenAICodexProbeSnapshotContext(ctx, account.ID, updates)
@@ -1087,7 +1112,9 @@ func (s *AccountUsageService) persistOpenAICodexProbeSnapshotContext(ctx context
 	go func() {
 		updateCtx, updateCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer updateCancel()
-		if err := scopedAccountIDAccess(updateCtx, s.accountRepo, accountID, "accounts.usage.read", true); err != nil {
+		// QUOTA-01: the snapshot produced by an authorized refresh must persist for
+		// a refresh-only grant too.
+		if err := scopedUsageIDReadOrRefresh(updateCtx, s.accountRepo, accountID, true); err != nil {
 			return
 		}
 		if err := s.accountRepo.UpdateExtra(updateCtx, accountID, updates); err == nil && adminaccess.RestrictedFromContext(ctx) == nil {

@@ -106,7 +106,10 @@ func (s *scopedPermissionAccountService) GetAccount(context.Context, int64) (*se
 }
 
 func TestScopedAdminPermissionIdentityAndUsageAreIndependent(t *testing.T) {
-	for _, permissions := range [][]string{{"accounts.read"}, {"accounts.read", "accounts.identity.read"}, {"accounts.read", "accounts.usage.read"}, {"accounts.read", "accounts.identity.read", "accounts.usage.read"}} {
+	// QUOTA-01 (2026-12-05): force=true now needs accounts.usage.refresh, so the
+	// permission sets below include refresh grants to keep exercising the
+	// authorized path; a read-only grant must no longer reach the usage service.
+	for _, permissions := range [][]string{{"accounts.read"}, {"accounts.read", "accounts.identity.read"}, {"accounts.read", "accounts.usage.read"}, {"accounts.read", "accounts.identity.read", "accounts.usage.read"}, {"accounts.read", "accounts.usage.refresh"}, {"accounts.read", "accounts.identity.read", "accounts.usage.read", "accounts.usage.refresh"}} {
 		r := gin.New()
 		policy := adminaccess.Policy{Rules: []adminaccess.Rule{{Permissions: permissions, GroupIDs: []int64{2}, AccountTypes: []string{"oauth"}, Platforms: []string{"openai"}}}}
 		h := &AccountHandler{adminService: &scopedPermissionAccountService{}}
@@ -127,7 +130,7 @@ func TestScopedAdminPermissionIdentityAndUsageAreIndependent(t *testing.T) {
 		w = httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/admin/accounts/1/usage?source=active&force=true", nil))
 		want := 404
-		if policy.AllowsAccount("accounts.usage.read", a) {
+		if policy.AllowsAccount("accounts.usage.refresh", a) {
 			want = 503
 		} // 已授权才会触达尚未接线的额度服务。
 		require.Equal(t, want, w.Code)

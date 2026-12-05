@@ -87,7 +87,12 @@ func TestScopedAdminOpenAIQuotaActionsAndIdentity(t *testing.T) {
 		action, path, method string
 		allow                bool
 	}{
-		{"openai.quota.read", "/1/quota", "GET", true}, {"openai.quota.read", "/1/quota/refresh", "POST", true},
+		{"openai.quota.read", "/1/quota", "GET", true},
+		// QUOTA-01 (2026-12-05): refresh is a separate action. The case here previously
+		// granted POST /quota/refresh through openai.quota.read; it is intentionally
+		// replaced, and the read-only denial is asserted as the next case.
+		{"openai.quota.refresh", "/1/quota/refresh", "POST", true},
+		{"openai.quota.read", "/1/quota/refresh", "POST", false},
 		{"accounts.usage.read", "/1/quota", "GET", false}, {"openai.quota.reset", "/1/quota", "GET", false},
 	} {
 		t.Run(tc.action+tc.path, func(t *testing.T) {
