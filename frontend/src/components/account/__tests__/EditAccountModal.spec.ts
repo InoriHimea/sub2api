@@ -2018,13 +2018,58 @@ describe('EditAccountModal OpenAI 自动使用重置卡', () => {
     wrapper.unmount()
   })
 
-  it('开启后拒绝超出 0.1–100 范围的任一阈值', async () => {
-    const wrapper = mountModal(buildOpenAIOAuthParentAccount())
+  // RESET-01a (2026-12-05): an explicit 0 now means "this window is disabled".
+  // The assertion previously here rejected 0 as out of range; it is intentionally
+  // replaced to match the new backend contract, which accepts 0 or [0.001, 1.0]
+  // and preserves explicit zeros instead of default-filling them.
+  it('允许把单个窗口阈值设为 0 表示禁用该窗口，并原样保存显式 0', async () => {
+    const account = buildOpenAIOAuthParentAccount()
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
     await wrapper.get('[data-testid="auto-reset-credit-enabled"]').trigger('click')
     await wrapper.get('[data-testid="auto-reset-credit-5h-threshold"]').setValue('0')
+    await wrapper.get('[data-testid="auto-reset-credit-7d-threshold"]').setValue('95')
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
-    expect(updateAccountMock).not.toHaveBeenCalled()
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
+    expect(extra).toMatchObject({
+      auto_reset_credit_enabled: true,
+      auto_reset_credit_5h_threshold: 0,
+      auto_reset_credit_7d_threshold: 0.95
+    })
     wrapper.unmount()
+  })
+
+  it('两个窗口同时为 0 也允许保存', async () => {
+    const account = buildOpenAIOAuthParentAccount()
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    await wrapper.get('[data-testid="auto-reset-credit-enabled"]').trigger('click')
+    await wrapper.get('[data-testid="auto-reset-credit-5h-threshold"]').setValue('0')
+    await wrapper.get('[data-testid="auto-reset-credit-7d-threshold"]').setValue('0')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).toMatchObject({
+      auto_reset_credit_5h_threshold: 0,
+      auto_reset_credit_7d_threshold: 0
+    })
+    wrapper.unmount()
+  })
+
+  it('仍拒绝 0 与 0.1 之间的非零值、负数与超过 100 的阈值', async () => {
+    for (const bad of ['0.05', '-1', '101']) {
+      updateAccountMock.mockClear()
+      const wrapper = mountModal(buildOpenAIOAuthParentAccount())
+      await wrapper.get('[data-testid="auto-reset-credit-enabled"]').trigger('click')
+      await wrapper.get('[data-testid="auto-reset-credit-5h-threshold"]').setValue(bad)
+      await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+      expect(updateAccountMock).not.toHaveBeenCalled()
+      wrapper.unmount()
+    }
   })
 })
 

@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "date_utc": "2026-12-05",
+  "authorization": "owner: 批准把剩下能做的都做了，需要我做的我再来",
+  "scope_note": "Local code + tests and one reversible shared-ingress certificate delivery. No production account config changed, no real credit consumed, no model request sent, no new polling/push implementation.",
+  "gateway3_certificate": {
+    "root_cause": "distribution gap, not renewal failure",
+    "certd_source": "/opt/nginx-ui/nginx/certs/netbird.mellivora.com.cn.{pem,key}",
+    "source_renewed_at_mtime": "2026-11-26",
+    "existing_sync_unit": "gateway2-certd-nginx.service",
+    "existing_sync_names": ["mellivora.com.cn.pem", "mellivora.com.cn.key"],
+    "gap": "the hourly sync only carried the mellivora.com.cn pair, so the renewed netbird/gateway wildcard never reached /etc/nginx/certs",
+    "old_leaf": {
+      "not_after": "2026-12-11T15:20:54Z",
+      "sha256_fingerprint": "B7:F9:38:8B:EA:9A:22:F8:22:DA:14:4E:3D:AF:E5:90:88:B9:97:C7:04:F7:8F:F6:65:E7:2F:7D:88:E5:F0:E7"
+    },
+    "new_leaf": {
+      "not_before": "2026-11-25T15:23:07Z",
+      "not_after": "2027-02-23T15:23:06Z",
+      "sha256_fingerprint": "AB:85:10:57:8D:EE:AD:6C:C6:14:FA:B5:D1:B4:2F:97:C8:7B:DC:AD:31:62:3F:2E:3F:33:46:CA:D5:22:9B:25",
+      "san": [
+        "*.gateway.mellivora.com.cn",
+        "*.netbird.mellivora.com.cn",
+        "gateway.mellivora.com.cn",
+        "netbird.mellivora.com.cn"
+      ]
+    },
+    "pair_match_pubkey_sha256": "e2d7d483546e45266de506772639b382300d1204a1fdd3ae41cd441fa55bc6c7",
+    "chain_certificate_count": 4,
+    "backup": "/etc/nginx/certs/netbird.mellivora.com.cn.{pem,key}.bak-pre-renew-20261205T142424Z",
+    "install_modes": {"pem": "0644 root:root", "key": "0600 root:root"},
+    "reload": "systemctl reload nginx (no restart); nginx -t passed before and after",
+    "verified_sni": [
+      {"name": "scanner.netbird.mellivora.com.cn", "via": "127.0.0.1:443", "not_after": "2027-02-23T15:23:06Z", "strict_ca_verify": true},
+      {"name": "sub2api.gateway.mellivora.com.cn", "via": "127.0.0.1:443", "not_after": "2027-02-23T15:23:06Z", "strict_ca_verify": true},
+      {"name": "sub2api-mig.netbird.mellivora.com.cn", "via": "127.0.0.1:443", "not_after": "2027-02-23T15:23:06Z", "strict_ca_verify": true},
+      {"name": "magpie-gw3.gateway.mellivora.com.cn", "via": "100.125.250.19:443", "not_after": "2027-02-23T15:23:06Z", "strict_ca_verify": true, "anonymous_http": 401},
+      {"name": "magpie-gw3.netbird.mellivora.com.cn", "via": "100.125.250.19:443", "not_after": "2027-02-23T15:23:06Z", "strict_ca_verify": true}
+    ],
+    "magpie_loopback_reject_explained": "HAProxy acl magpie_mesh_dst (dst 100.125.250.19) + magpie_mesh_src (src 100.64.0.0/10) reject non-mesh paths before TLS; pre-existing access control, not a regression",
+    "control_site_unchanged": {"name": "zitadel.mellivora.com.cn", "not_after": "2027-02-23T15:20:33Z"},
+    "durable_fix": {
+      "script": "/usr/local/libexec/gateway2-certd/sync-netbird-certificate.py",
+      "unit": "gateway2-certd-netbird-nginx.service",
+      "timer": "gateway2-certd-netbird-nginx.timer (hourly, Persistent=true, RandomizedDelaySec=120, enabled)",
+      "first_run_output": "UNCHANGED",
+      "guards": ["O_NOFOLLOW regular root-owned nlink1 no group/other write <=64KiB", "exact SAN set", "valid now and >7 days left", "local TLS handshake with own key", "leaf-digest idempotence", "previous pair retained in state dir", "nginx -t gate then smooth reload", "per-SNI strict CA fingerprint check incl. magpie via mesh address", "automatic rollback on any failure", "flock"],
+      "rollback": "systemctl disable --now gateway2-certd-netbird-nginx.timer; restore the .bak-pre-renew-20261205T142424Z pair",
+      "existing_mellivora_sync_untouched": true
+    }
+  },
+  "reset01_frontend": {
+    "files": [
+      "frontend/src/components/account/EditAccountModal.vue",
+      "frontend/src/i18n/locales/en/admin/accounts.ts",
+      "frontend/src/i18n/locales/zh/admin/accounts.ts",
+      "frontend/src/components/account/__tests__/EditAccountModal.spec.ts"
+    ],
+    "change": "threshold inputs min 0.1 -> 0; submit guard accepts 0 or [0.1,100] and still rejects (0,0.1), negatives and >100; explicit 0 is sent as 0/100=0; zh/en hints explain 0 disables that window",
+    "old_assertion_replaced_not_relaxed": "the previous test treated 0 as out of range; replaced by three new-contract cases with an explanatory comment (RESET-01a)",
+    "verification": {
+      "environment": "NTFS copy D:/dev-cache/reset01-ui, pnpm 9.15.9 frozen install 33.6s",
+      "EditAccountModal.spec.ts": "82 passed",
+      "localeKeyCompleteness.spec.ts": "3 passed"
+    }
+  },
+  "quota01": {
+    "research": "read-only scout report with file:line citations; existing collectors, storage in accounts.extra, no unified freshness envelope, Antigravity memory-only",
+    "increment_a": {
+      "anthropic_force": "forceProbe now invalidates the account's apiCache entry before the unchanged singleflight, so an explicit refresh observes upstream A->B inside the 3-minute TTL and concurrent refreshes still merge",
+      "codex_singleflight": "UsageCache.codexProbeFlight + testable seam codexProbeFlightDo(accountID, fn); original body renamed probeOpenAICodexSnapshotOnce; nil/non-OAuth guards preserved; TTL gate semantics unchanged",
+      "tests": "6 new tests in account_usage_service_quota01_test.go, all PASS; full internal/service package ok 176.203s"
+    },
+    "increment_b": {
+      "new_permissions": ["accounts.usage.refresh", "openai.quota.refresh"],
+      "openai.quota.read": "POST /openai/accounts/:id/quota/refresh route removed; GET only",
+      "handler_gates": "scopedOpenAIQuota selects action by refresh; scopedAdminStatistics uses accounts.usage.refresh for GET force=true and batch req.Force",
+      "service_gate": "checkUsageAccess: force requires refresh; non-force accepts read or refresh (refresh implies read of the snapshot it produces)",
+      "semantics": "read-only scoped keys can no longer trigger upstream collection; full admins unaffected",
+      "contract_change_needs_owner_awareness_before_release": true,
+      "i18n": "en/zh adminAccessKeys entries added; AdminAccessKeysSettings.i18n.spec.ts 4 passed",
+      "old_assertions_updated_with_comments": [
+        "internal/pkg/adminaccess/catalog_statistics_test.go",
+        "internal/server/routes/custom_admin_key_statistics_test.go"
+      ],
+      "new_negative_assertions": [
+        "read-only key entering POST quota/refresh -> 403",
+        "read-only GET usage?force=true -> 403",
+        "read-only batch force:true -> 403",
+        "service: read-only force -> 404; refresh key force fails on missing token, not 403"
+      ]
+    },
+    "remaining_increments": [
+      "unified freshness envelope (status/last_success_at/last_attempt_at/failure_count/last_error) exposed in the usage DTO and UI, following the upstream_billing_probe snapshot pattern",
+      "persist Antigravity quota (currently memory-only, lost on restart)",
+      "expose a refresh-in-flight state",
+      "measure read/refresh delay before evaluating any push channel"
+    ]
+  },
+  "still_owner_gated": [
+    "HOUR-01 dedicated real-consumer usage.hourly.read credential purpose + closed-hour reconciliation",
+    "OPS-SEC-01 exposed Bitbucket credential revoke/rotate",
+    "CACHE-01 credential read + natural-traffic observation window",
+    "Bamboo system error list cleanup (needs webSudo)",
+    "ERR-429-529 review item 3 decision (503/529 Retry-After passthrough vs upstream 429 300s clamp)",
+    "next release tag + native Bamboo approval + two production windows for the local increments above"
+  ]
+}

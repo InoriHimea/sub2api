@@ -83,7 +83,11 @@ export default {
       "category": "Accounts"
     },
     "accounts_dusage_dread": {
-      "label": "Read and refresh authorized account quota and snapshots",
+      "label": "Read authorized account quota and snapshots (no upstream refresh)",
+      "category": "Accounts"
+    },
+    "accounts_dusage_drefresh": {
+      "label": "Refresh authorized account quota (triggers upstream collection)",
       "category": "Accounts"
     },
     "accounts_dstats_dread": {
@@ -92,6 +96,10 @@ export default {
     },
     "openai_dquota_dread": {
       "label": "Read OpenAI upstream quota and remaining resets",
+      "category": "OpenAI"
+    },
+    "openai_dquota_drefresh": {
+      "label": "Refresh the OpenAI upstream quota snapshot",
       "category": "OpenAI"
     },
     "openai_dquota_dreset": {

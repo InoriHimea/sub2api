@@ -115,7 +115,14 @@ func TestScopedAdminRegisteredStatisticsAndOpenAIRoutes(t *testing.T) {
 		{"accounts.usage.read", "GET", "/accounts/1/usage", "", 200},
 		{"accounts.usage.read", "POST", "/accounts/usage/batch", `{"account_ids":[1,1]}`, 200},
 		{"openai.quota.read", "GET", "/openai/accounts/1/quota", "", 200},
-		{"openai.quota.read", "POST", "/openai/accounts/1/quota/refresh", "", 200},
+		// QUOTA-01 (2026-12-05): refresh is a separate action. This case previously
+		// asserted openai.quota.read could enter POST .../quota/refresh; it is
+		// intentionally replaced, and the read-only denial is asserted below.
+		{"openai.quota.refresh", "POST", "/openai/accounts/1/quota/refresh", "", 200},
+		{"openai.quota.read", "POST", "/openai/accounts/1/quota/refresh", "", 403},
+		{"accounts.usage.refresh", "GET", "/accounts/1/usage", "", 200},
+		{"accounts.usage.read", "GET", "/accounts/1/usage?force=true", "", 403},
+		{"accounts.usage.read", "POST", "/accounts/usage/batch", `{"account_ids":[1],"force":true}`, 403},
 		{"openai.quota.reset", "POST", "/openai/accounts/1/reset-quota", "", 200},
 		{"openai.referrals.read", "POST", "/openai/accounts/1/referrals/refresh", "", 200},
 		{"openai.referrals.invite", "POST", "/openai/accounts/1/referrals/invite", `{"email":"friend@example.com","program_id":"codex_referral_consumer","confirmed":true}`, 200},

@@ -72,7 +72,13 @@ func (h *OpenAIOAuthHandler) scopedOpenAIQuota(c *gin.Context, refresh bool) {
 		response.BadRequest(c, "账户 ID 无效")
 		return
 	}
-	if !h.scopedOpenAIAllowed(c, id, "openai.quota.read", true) {
+	// QUOTA-01: reading a snapshot and triggering an upstream refresh are separate
+	// actions, so a read-only scoped key cannot cause collection.
+	action := "openai.quota.read"
+	if refresh {
+		action = "openai.quota.refresh"
+	}
+	if !h.scopedOpenAIAllowed(c, id, action, true) {
 		return
 	}
 	if h.quotaService == nil {

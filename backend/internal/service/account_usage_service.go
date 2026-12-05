@@ -144,6 +144,7 @@ type UsageCache struct {
 	antigravityFlight singleflight.Group // 防止同一 Antigravity 账号的并发请求击穿缓存
 	openAIProbeCache  sync.Map           // accountID -> time.Time
 	grokProbeCache    sync.Map           // accountID -> last billing probe attempt
+	codexProbeFlight  singleflight.Group // collapse concurrent Codex probes for one account (QUOTA-01)
 }
 
 // NewUsageCache 创建 UsageCache 实例
@@ -399,8 +400,20 @@ func batchUsageErrorMessage(err error) string {
 	return err.Error()
 }
 
+// checkUsageAccess authorizes a usage read. A refresh grant implies read access
+// to the snapshot it produces, but a read-only grant never allows force.
+func checkUsageAccess(ctx context.Context, repo AccountRepository, account *Account, force bool) error {
+	if force {
+		return scopedAccountAccess(ctx, repo, account, "accounts.usage.refresh", true)
+	}
+	if err := scopedAccountAccess(ctx, repo, account, "accounts.usage.read", true); err == nil {
+		return nil
+	}
+	return scopedAccountAccess(ctx, repo, account, "accounts.usage.refresh", true)
+}
+
 func (s *AccountUsageService) getUsageForAccount(ctx context.Context, account *Account, forceProbe bool) (*UsageInfo, error) {
-	if err := scopedAccountAccess(ctx, s.accountRepo, account, "accounts.usage.read", true); err != nil {
+	if err := checkUsageAccess(ctx, s.accountRepo, account, forceProbe); err != nil {
 		return nil, err
 	}
 	if account == nil {
@@ -449,6 +462,15 @@ func (s *AccountUsageService) getUsageForAccount(ctx context.Context, account *A
 	// 只有oauth类型账号可以通过API获取usage（有profile scope）
 	if account.CanGetUsage() {
 		var apiResp *ClaudeUsageResponse
+
+		// QUOTA-01: an explicit refresh must never be served a pre-existing cached
+		// snapshot, otherwise a caller cannot observe an upstream A->B change inside
+		// the 3-minute success TTL. Invalidate first so the singleflight leader
+		// re-fetches; the flight key is unchanged, so concurrent refreshes still
+		// collapse into one upstream call.
+		if forceProbe {
+			s.cache.apiCache.Delete(accountID)
+		}
 
 		// 1. 检查缓存（成功响应 3 分钟 / 错误响应 1 分钟）
 		if cached, ok := s.cache.apiCache.Load(accountID); ok {
@@ -616,7 +638,7 @@ func (s *AccountUsageService) GetUsageBatch(ctx context.Context, accountIDs []in
 
 	if adminaccess.RestrictedFromContext(ctx) != nil {
 		for _, id := range uniqueIDs {
-			if err := scopedAccountAccess(ctx, s.accountRepo, accountsByID[id], "accounts.usage.read", true); err != nil {
+			if err := checkUsageAccess(ctx, s.accountRepo, accountsByID[id], force); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -936,7 +958,36 @@ func (s *AccountUsageService) shouldProbeOpenAICodexSnapshot(accountID int64, no
 	return true
 }
 
+// probeOpenAICodexSnapshot collapses concurrent probes for one account into a
+// single upstream call (QUOTA-01: explicit refreshes must be bounded). The TTL
+// gate in shouldProbeOpenAICodexSnapshot still decides whether a probe is due;
+// this group only merges callers that passed that gate at the same moment.
 func (s *AccountUsageService) probeOpenAICodexSnapshot(ctx context.Context, account *Account) (map[string]any, error) {
+	if account == nil || !account.IsOAuth() {
+		return nil, nil
+	}
+	result, err := s.codexProbeFlightDo(account.ID, func() (any, error) {
+		return s.probeOpenAICodexSnapshotOnce(ctx, account)
+	})
+	if err != nil {
+		return nil, err
+	}
+	updates, _ := result.(map[string]any)
+	return updates, nil
+}
+
+// codexProbeFlightDo is the single-flight seam for Codex probes: one execution
+// per account at a time, shared by every concurrent caller. A service without a
+// cache runs the probe directly instead of panicking.
+func (s *AccountUsageService) codexProbeFlightDo(accountID int64, fn func() (any, error)) (any, error) {
+	if s == nil || s.cache == nil {
+		return fn()
+	}
+	result, err, _ := s.cache.codexProbeFlight.Do(fmt.Sprintf("codex-probe:%d", accountID), fn)
+	return result, err
+}
+
+func (s *AccountUsageService) probeOpenAICodexSnapshotOnce(ctx context.Context, account *Account) (map[string]any, error) {
 	if account == nil || !account.IsOAuth() {
 		return nil, nil
 	}

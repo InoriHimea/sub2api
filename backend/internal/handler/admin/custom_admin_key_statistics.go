@@ -64,11 +64,20 @@ func (h *AccountHandler) scopedAdminStatistics(c *gin.Context) bool {
 	default:
 		return false
 	}
+	// QUOTA-01: force=true is an explicit upstream refresh, not a read. A scoped
+	// key holding only accounts.usage.read must not be able to trigger collection.
+	usageFamily := action == "accounts.usage.read"
+	if usageFamily && c.Request.Method == "GET" && c.Query("force") == "true" {
+		action = "accounts.usage.refresh"
+	}
 	if strings.HasSuffix(path, "/batch") {
 		var req BatchUsageRequest
 		if c.ShouldBindJSON(&req) != nil || len(req.AccountIDs) == 0 || len(req.AccountIDs) > 100 {
 			response.BadRequest(c, "请明确指定 1 至 100 个账户 ID")
 			return true
+		}
+		if usageFamily && req.Force {
+			action = "accounts.usage.refresh"
 		}
 		ids := make([]int64, 0, len(req.AccountIDs))
 		accounts := map[int64]*service.Account{}
@@ -80,7 +89,7 @@ func (h *AccountHandler) scopedAdminStatistics(c *gin.Context) bool {
 			if slices.Contains(ids, id) {
 				continue
 			}
-			a, ok := scopedAuthorizedAccount(c, h.adminService, id, action, action == "accounts.usage.read")
+			a, ok := scopedAuthorizedAccount(c, h.adminService, id, action, usageFamily)
 			if !ok {
 				return true
 			}
@@ -122,7 +131,7 @@ func (h *AccountHandler) scopedAdminStatistics(c *gin.Context) bool {
 		return true
 	}
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	a, ok := scopedAuthorizedAccount(c, h.adminService, id, action, action == "accounts.usage.read")
+	a, ok := scopedAuthorizedAccount(c, h.adminService, id, action, usageFamily)
 	if !ok {
 		return true
 	}

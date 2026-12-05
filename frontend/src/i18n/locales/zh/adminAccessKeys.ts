@@ -83,7 +83,11 @@ export default {
       "category": "账户"
     },
     "accounts_dusage_dread": {
-      "label": "读取及主动刷新授权账户额度与快照",
+      "label": "读取授权账户额度与快照（不触发上游刷新）",
+      "category": "账户"
+    },
+    "accounts_dusage_drefresh": {
+      "label": "主动刷新授权账户额度（触发上游采集）",
       "category": "账户"
     },
     "accounts_dstats_dread": {
@@ -92,6 +96,10 @@ export default {
     },
     "openai_dquota_dread": {
       "label": "查询 OpenAI 上游额度与重置次数",
+      "category": "OpenAI"
+    },
+    "openai_dquota_drefresh": {
+      "label": "主动刷新 OpenAI 上游额度快照",
       "category": "OpenAI"
     },
     "openai_dquota_dreset": {

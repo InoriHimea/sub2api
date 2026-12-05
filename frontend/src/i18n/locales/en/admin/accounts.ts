@@ -1097,8 +1097,8 @@ export default {
 	    hint: 'Uses the earliest-expiring available credit only when actual usage reaches a threshold. Off by default; the account remains paused if no credit is available or reset fails.',
 	    threshold5h: '5h auto-reset threshold (%)',
 	    threshold7d: '7d auto-reset threshold (%)',
-	    thresholdHint: 'Each window is evaluated independently. Enter 0.1–100; both default to 100.',
-	    thresholdInvalid: 'Automatic reset-credit thresholds must be between 0.1% and 100%.'
+	    thresholdHint: 'Each window is evaluated independently. Enter 0.1–100, or 0 to disable that window entirely (e.g. 5h = 0 and 7d = 95 triggers on the 7-day window only). Both default to 100.',
+	    thresholdInvalid: 'Automatic reset-credit thresholds must be 0 (window disabled) or between 0.1% and 100%.'
 	  },
       // Quota control (Anthropic OAuth/SetupToken only)
       quotaControl: {
