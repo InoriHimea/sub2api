@@ -391,9 +391,81 @@ class Bamboo:
         return match.group(1)
 
 
+def read_plan_variable(bamboo: Bamboo, name: str) -> str | None:
+    """GET one plan variable over REST; PAT-capable on Bamboo 12.1.13."""
+    code, body = bamboo.request(
+        "GET", f"/rest/api/latest/plan/{PLAN_KEY}/variables/{name}",
+        expect=(200, 404),
+    )
+    if code == 404:
+        return None
+    try:
+        return json.loads(body).get("value")
+    except json.JSONDecodeError as error:
+        raise DeliveryError(f"plan variable {name} readback is not JSON") from error
+
+
+def read_plan_variables(bamboo: Bamboo) -> dict:
+    """Whole-collection readback. Duplicate names are a hard failure: a second
+    row for one pin would make the intake's effective value ambiguous."""
+    code, body = bamboo.request(
+        "GET", f"/rest/api/latest/plan/{PLAN_KEY}/variables", expect=(200,),
+    )
+    items = json.loads(body)
+    if not isinstance(items, list):
+        raise DeliveryError("plan variables collection is not a list")
+    result = {}
+    for item in items:
+        name = item.get("name")
+        if name in result:
+            raise DeliveryError(f"duplicate plan variable {name}")
+        result[name] = item.get("value")
+    return result
+
+
 def update_plan_variables(bamboo: Bamboo, updates: dict[str, str]) -> None:
-    """Full-form mimic of the admin variables widget: variableId+Key+Value and
-    the row key_<id>/value_<id> fields. Plain variableValue POSTs are no-ops."""
+    """Write the plan pins over REST and read every one back exactly.
+
+    Bamboo 12.1.13 exposes /rest/api/latest/plan/<PLAN>/variables (GET/POST)
+    and .../variables/<name> (GET/PUT/DELETE) to a PAT — probed 2026-12-05 via
+    OPTIONS Allow headers and used for the v0.2.27 release — so no administrator
+    cookie export is needed (exporting one into argv/env is forbidden by the
+    credential policy). The legacy admin-ajax full-form mimic remains only for
+    a server without that REST resource, and still requires a cookie session.
+    """
+    code, _ = bamboo.request(
+        "GET", f"/rest/api/latest/plan/{PLAN_KEY}/variables", expect=(200, 404),
+    )
+    if code == 404:
+        require_cookie_session(bamboo)
+        _update_plan_variables_ajax(bamboo, updates)
+        return
+    for key, value in updates.items():
+        if read_plan_variable(bamboo, key) is None:
+            bamboo.request(
+                "POST", f"/rest/api/latest/plan/{PLAN_KEY}/variables",
+                json_body={"name": key, "value": value}, expect=(200, 201),
+            )
+            action = "POST(create)"
+        else:
+            bamboo.request(
+                "PUT", f"/rest/api/latest/plan/{PLAN_KEY}/variables/{key}",
+                json_body={"name": key, "value": value}, expect=(200, 201, 204),
+            )
+            action = "PUT(update)"
+        if read_plan_variable(bamboo, key) != value:
+            raise DeliveryError(f"plan variable {key} readback mismatch")
+        print(f"[pins] plan {key} {action} -> {value[:16]}…")
+    current = read_plan_variables(bamboo)
+    for key, value in updates.items():
+        if current.get(key) != value:
+            raise DeliveryError(f"plan variable {key} collection readback mismatch")
+
+
+def _update_plan_variables_ajax(bamboo: Bamboo, updates: dict[str, str]) -> None:
+    """Legacy full-form mimic of the admin variables widget: variableId+Key+Value
+    and the row key_<id>/value_<id> fields. Plain variableValue POSTs are no-ops.
+    Only reachable when the REST variables resource is absent."""
     code, body = bamboo.request(
         "GET", f"/chain/admin/config/configureChainVariables.action?buildKey={PLAN_KEY}",
         expect=(200,),
@@ -570,7 +642,12 @@ def bamboo_from_args(args) -> Bamboo:
 def cmd_pins(args) -> dict:
     state = load_state(args.tag)
     bamboo = bamboo_from_args(args)
-    require_cookie_session(bamboo)
+    # Plan pins go over REST, which accepts the PAT; update_plan_variables only
+    # falls back to the cookie-only admin ajax path when that resource is absent.
+    if not state.get("controller_sha256"):
+        raise DeliveryError(
+            "no verified controller identity in state; run the controller phase first"
+        )
     release_dir = state["release_dir"]
     update_plan_variables(bamboo, {
         "release_tag": state["tag"],

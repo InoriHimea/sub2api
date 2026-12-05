@@ -253,8 +253,21 @@ class FakeBamboo:
 
     def __init__(self, variables=None, approval="APPROVED", result_pages=None,
                  build_pages=None, queue_response=None, latest_build=7,
-                 readback_overrides=None, on_result_poll=None, environment_results=None):
+                 readback_overrides=None, on_result_poll=None, environment_results=None,
+                 plan_variables=None, plan_rest=True, plan_readback_overrides=None,
+                 plan_duplicate=None, cookie=None, token="pat-token"):
         self.variables = dict(variables or {})
+        self.cookie = cookie
+        self.token = token
+        self.plan_variables = dict(plan_variables if plan_variables is not None else {
+            "release_tag": "v0.0.0", "release_commit": "0" * 40,
+            "release_archive_sha256": "0" * 64,
+            "release_archive_path": "/old/release-bundle.tar.gz",
+            "controller_sha256": "0" * 64})
+        self.plan_rest = plan_rest
+        self.plan_readback_overrides = dict(plan_readback_overrides or {})
+        self.plan_duplicate = plan_duplicate
+        self.plan_write_log = []
         self.approval = approval
         self.result_pages = list(result_pages or [])
         self.build_pages = list(build_pages or [])
@@ -312,6 +325,36 @@ class FakeBamboo:
             page = self.build_pages.pop(0) if self.build_pages else {
                 "lifeCycleState": "Finished", "buildState": "Successful"}
             return 200, json.dumps(page)
+        plan_base = f"/rest/api/latest/plan/{rd.PLAN_KEY}/variables"
+        if path == plan_base or path.startswith(plan_base + "/"):
+            if not self.plan_rest:
+                return 404, '{"message":"not found"}'
+            name = path[len(plan_base) + 1:] if path.startswith(plan_base + "/") else None
+            if method == "GET" and name is None:
+                items = [{"name": k, "value": v} for k, v in self.plan_variables.items()]
+                if self.plan_duplicate:
+                    items.append({"name": self.plan_duplicate,
+                                  "value": self.plan_variables.get(self.plan_duplicate, "x")})
+                return 200, json.dumps(items)
+            if method == "GET":
+                if name in self.plan_readback_overrides:
+                    return 200, json.dumps({"name": name, "value": self.plan_readback_overrides[name]})
+                if name not in self.plan_variables:
+                    return 404, '{"message":"not found"}'
+                return 200, json.dumps({"name": name, "value": self.plan_variables[name]})
+            if method == "PUT":
+                if name not in self.plan_variables:
+                    return 404, '{"message":"not found"}'
+                self.plan_variables[name] = json_body["value"]
+                self.plan_write_log.append(("PUT", name, json_body["value"]))
+                return 200, json.dumps({"name": name, "value": json_body["value"]})
+            if method == "POST":
+                key = json_body["name"]
+                if key in self.plan_variables:
+                    return 400, '{"message":"duplicate variable"}'
+                self.plan_variables[key] = json_body["value"]
+                self.plan_write_log.append(("POST", key, json_body["value"]))
+                return 201, json.dumps({"name": key, "value": json_body["value"]})
         raise AssertionError(f"unexpected Bamboo call {method} {path}")
 
     def variable_writes(self):
@@ -550,6 +593,116 @@ class IntakeReconciliationTest(unittest.TestCase):
         with self.assertRaises(rd.DeliveryError):
             self._intake(fake)
         self.assertNotIn("intake_build", rd.load_state("v0.2.27"))
+
+
+class PlanPinsRestTest(unittest.TestCase):
+    """Plan pins go over REST with a PAT (Bamboo 12.1.13 exposes the variables
+    resource), every write is read back exactly, and the whole collection must
+    hold exactly the intended pins with no duplicate row. The cookie-only admin
+    ajax path stays reachable solely when that REST resource is absent."""
+
+    def setUp(self):
+        import argparse
+        self._argparse = argparse
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self._saved = (rd.DELIVERY_DIR, rd.bamboo_from_args, rd.require_cookie_session,
+                       rd._update_plan_variables_ajax, rd.read_plan_variables)
+        rd.DELIVERY_DIR = Path(tmp.name)
+        self.addCleanup(self._restore)
+        self.state = {"tag": "v0.2.27", "commit": "a" * 40,
+                      "archive_sha256": "b" * 64, "controller_sha256": "c" * 64,
+                      "release_dir": "/data/sub2api-cd/releases/v0.2.27-aaaaaaaa"}
+        rd.save_state("v0.2.27", dict(self.state))
+
+    def _restore(self):
+        (rd.DELIVERY_DIR, rd.bamboo_from_args, rd.require_cookie_session,
+         rd._update_plan_variables_ajax, rd.read_plan_variables) = self._saved
+
+    def _pins(self, fake, cookie=None):
+        rd.bamboo_from_args = lambda args: fake
+        return rd.cmd_pins(self._argparse.Namespace(
+            tag="v0.2.27", bamboo_token_file=None, bamboo_cookie=cookie))
+
+    def _expected(self):
+        return {"release_tag": "v0.2.27", "release_commit": "a" * 40,
+                "release_archive_sha256": "b" * 64,
+                "release_archive_path": "/data/sub2api-cd/releases/v0.2.27-aaaaaaaa/release-bundle.tar.gz",
+                "controller_sha256": "c" * 64}
+
+    def test_pat_only_updates_all_five_pins_and_never_asks_for_cookie(self):
+        def _no_cookie(bamboo):
+            raise AssertionError("pins must not require an administrator cookie")
+        rd.require_cookie_session = _no_cookie
+        fake = FakeBamboo()
+        state = self._pins(fake)
+        self.assertEqual(state["pins"], "done")
+        self.assertEqual(fake.plan_variables, self._expected())
+        self.assertEqual([m for m, _, _ in fake.plan_write_log], ["PUT"] * 5)
+        self.assertFalse([c for c in fake.calls if ".action" in c[1]])
+
+    def test_missing_pin_is_created_with_post(self):
+        fake = FakeBamboo(plan_variables={"release_tag": "v0.0.0"})
+        self._pins(fake)
+        methods = {name: method for method, name, _ in fake.plan_write_log}
+        self.assertEqual(methods["release_tag"], "PUT")
+        self.assertEqual(methods["controller_sha256"], "POST")
+        self.assertEqual(fake.plan_variables, self._expected())
+
+    def test_per_item_readback_mismatch_blocks_and_does_not_mark_done(self):
+        fake = FakeBamboo(plan_readback_overrides={"release_tag": "v9.9.9"})
+        with self.assertRaises(rd.DeliveryError):
+            self._pins(fake)
+        self.assertNotIn("pins", rd.load_state("v0.2.27"))
+
+    def test_duplicate_collection_row_blocks(self):
+        fake = FakeBamboo(plan_duplicate="release_tag")
+        with self.assertRaises(rd.DeliveryError):
+            self._pins(fake)
+        self.assertNotIn("pins", rd.load_state("v0.2.27"))
+
+    def test_collection_readback_mismatch_blocks(self):
+        fake = FakeBamboo()
+        rd.read_plan_variables = lambda bamboo: dict(self._expected(), release_tag="v9.9.9")
+        with self.assertRaises(rd.DeliveryError):
+            self._pins(fake)
+        self.assertNotIn("pins", rd.load_state("v0.2.27"))
+
+    def test_absent_rest_resource_with_pat_is_refused(self):
+        fake = FakeBamboo(plan_rest=False)
+        with self.assertRaises(rd.DeliveryError) as caught:
+            self._pins(fake)
+        self.assertIn("cookie", str(caught.exception))
+        self.assertEqual(fake.plan_write_log, [])
+
+    def test_absent_rest_resource_with_cookie_uses_legacy_ajax(self):
+        seen = []
+        rd._update_plan_variables_ajax = lambda bamboo, updates: seen.append(dict(updates))
+        fake = FakeBamboo(plan_rest=False, cookie="JSESSIONID=x")
+        state = self._pins(fake, cookie="JSESSIONID=x")
+        self.assertEqual(state["pins"], "done")
+        self.assertEqual(seen, [self._expected()])
+
+    def test_pins_require_verified_controller_identity(self):
+        rd.save_state("v0.2.27", {k: v for k, v in self.state.items() if k != "controller_sha256"})
+        fake = FakeBamboo()
+        with self.assertRaises(rd.DeliveryError) as caught:
+            self._pins(fake)
+        self.assertIn("controller", str(caught.exception))
+        self.assertEqual(fake.plan_write_log, [])
+
+    def test_read_plan_variables_rejects_non_list_and_duplicates(self):
+        class Stub:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def request(self, method, path, **kwargs):
+                return 200, self.payload
+        self.assertEqual(rd.read_plan_variables(Stub('[{"name":"a","value":"1"}]')), {"a": "1"})
+        with self.assertRaises(rd.DeliveryError):
+            rd.read_plan_variables(Stub('{"name":"a"}'))
+        with self.assertRaises(rd.DeliveryError):
+            rd.read_plan_variables(Stub('[{"name":"a","value":"1"},{"name":"a","value":"2"}]'))
 
 
 if __name__ == "__main__":
