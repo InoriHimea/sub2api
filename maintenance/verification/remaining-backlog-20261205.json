@@ -181,7 +181,19 @@
         "lint_remediation_verified_green": true,
         "includes": "the golangci-lint errcheck remediation for the 05780f447e failure",
         "not_deployed": true,
-        "no_new_tag": true
+        "no_new_tag": true,
+        "docs_head": {
+          "commit": "c305ab72dca963b5e4f1aa45aafaaa611030a330",
+          "paths": 2,
+          "ci_run": 47542926269,
+          "ci_conclusion": "success",
+          "ci_completed_at": "2026-12-05T16:49:16Z",
+          "ci_jobs_all_success": ["golangci-lint", "shell", "frontend", "release-helpers", "test"],
+          "security_scan_run": 47542926456,
+          "security_scan_conclusion": "success",
+          "security_scan_completed_at": "2026-12-05T16:36:48Z",
+          "note": "doc-only head; both the code head f15c14caa4 and this docs head are green. Further doc-only commits are not chased, to avoid an endless record-then-CI regress; the release gate uses the code head."
+        }
       }
     },
     "remaining_increments": [
