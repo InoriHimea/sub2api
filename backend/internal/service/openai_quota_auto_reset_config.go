@@ -14,10 +14,14 @@ const (
 	OpenAIAutoResetCreditEnabledExtraKey     = "auto_reset_credit_enabled"
 	OpenAIAutoResetCredit5hThresholdExtraKey = "auto_reset_credit_5h_threshold"
 	OpenAIAutoResetCredit7dThresholdExtraKey = "auto_reset_credit_7d_threshold"
+	OpenAIAutoResetCreditExpireHoursExtraKey = "auto_reset_credit_expire_hours"
 	OpenAIAutoResetCreditStateExtraKey       = "codex_auto_reset_credit_state"
 
 	openAIAutoResetCreditDefaultThreshold = 1.0
 	openAIAutoResetCreditMinimumThreshold = 0.001
+
+	openAIAutoResetCreditDefaultExpireHours = 0.0
+	openAIAutoResetCreditMaximumExpireHours = 8760.0
 )
 
 // OpenAIAutoResetCreditConfig 是账号级自动用卡配置。阈值采用 0-1 比例，
@@ -26,6 +30,9 @@ type OpenAIAutoResetCreditConfig struct {
 	Enabled     bool
 	Threshold5h float64
 	Threshold7d float64
+	// ExpireHours 为 0 时关闭临期驱动兑换；大于 0 时，最早到期的可用卡若在该
+	// 小时数内到期，即使利用率未达阈值也触发一次兑换（RESET-01b）。
+	ExpireHours float64
 }
 
 // ResolveOpenAIAutoResetCreditConfig 只接受 OpenAI OAuth 母账号；历史账号未配置时
@@ -45,6 +52,9 @@ func ResolveOpenAIAutoResetCreditConfig(account *Account) OpenAIAutoResetCreditC
 	if value, ok := resolveAccountExtraNumber(account.Extra, OpenAIAutoResetCredit7dThresholdExtraKey); ok && isValidOpenAIAutoResetThreshold(value) {
 		config.Threshold7d = value
 	}
+	if value, ok := resolveAccountExtraNumber(account.Extra, OpenAIAutoResetCreditExpireHoursExtraKey); ok && isValidOpenAIAutoResetExpireHours(value) {
+		config.ExpireHours = value
+	}
 	return config
 }
 
@@ -53,7 +63,8 @@ func isOpenAIAutoResetCreditAccount(account *Account) bool {
 }
 
 // normalizeOpenAIAutoResetCreditExtra 校验管理请求中的配置并剥离服务运行态。
-// enabled=true 时补齐两个 100% 默认阈值；关闭时保留已设置阈值，方便再次开启。
+// enabled=true 时补齐两个 100% 默认阈值；显式 0 阈值表示该窗口禁用，不被默认值
+// 覆盖；关闭时保留已设置阈值，方便再次开启。临期小时数缺省为 0（关闭）。
 func normalizeOpenAIAutoResetCreditExtra(platform, accountType string, isShadow bool, extra map[string]any) (map[string]any, error) {
 	if extra == nil {
 		return nil, nil
@@ -64,7 +75,8 @@ func normalizeOpenAIAutoResetCreditExtra(platform, accountType string, isShadow 
 	_, hasEnabled := normalized[OpenAIAutoResetCreditEnabledExtraKey]
 	_, has5h := normalized[OpenAIAutoResetCredit5hThresholdExtraKey]
 	_, has7d := normalized[OpenAIAutoResetCredit7dThresholdExtraKey]
-	if !hasEnabled && !has5h && !has7d {
+	_, hasExpire := normalized[OpenAIAutoResetCreditExpireHoursExtraKey]
+	if !hasEnabled && !has5h && !has7d && !hasExpire {
 		return normalized, nil
 	}
 	if platform != PlatformOpenAI || accountType != AccountTypeOAuth || isShadow {
@@ -91,9 +103,19 @@ func normalizeOpenAIAutoResetCreditExtra(platform, accountType string, isShadow 
 		}
 		value, ok := parseOpenAIAutoResetThreshold(normalized[key])
 		if !ok || !isValidOpenAIAutoResetThreshold(value) {
-			return nil, infraerrors.Newf(http.StatusBadRequest, "OPENAI_AUTO_RESET_CREDIT_THRESHOLD_INVALID", "%s must be between 0.001 and 1.0", key)
+			return nil, infraerrors.Newf(http.StatusBadRequest, "OPENAI_AUTO_RESET_CREDIT_THRESHOLD_INVALID", "%s must be 0 (window disabled) or between 0.001 and 1.0", key)
 		}
 		normalized[key] = value
+	}
+	// 临期驱动兑换小时数：0=关闭，上限一年，拒绝 NaN/Inf/负值。
+	if hasExpire {
+		value, ok := parseOpenAIAutoResetThreshold(normalized[OpenAIAutoResetCreditExpireHoursExtraKey])
+		if !ok || !isValidOpenAIAutoResetExpireHours(value) {
+			return nil, infraerrors.Newf(http.StatusBadRequest, "OPENAI_AUTO_RESET_CREDIT_EXPIRE_HOURS_INVALID", "%s must be between 0 and 8760 hours (0 disables expiry-driven redemption)", OpenAIAutoResetCreditExpireHoursExtraKey)
+		}
+		normalized[OpenAIAutoResetCreditExpireHoursExtraKey] = value
+	} else if enabled {
+		normalized[OpenAIAutoResetCreditExpireHoursExtraKey] = openAIAutoResetCreditDefaultExpireHours
 	}
 	return normalized, nil
 }
@@ -107,6 +129,7 @@ func stripOpenAIAutoResetCreditManagedExtra(extra map[string]any, stripConfig bo
 		delete(extra, OpenAIAutoResetCreditEnabledExtraKey)
 		delete(extra, OpenAIAutoResetCredit5hThresholdExtraKey)
 		delete(extra, OpenAIAutoResetCredit7dThresholdExtraKey)
+		delete(extra, OpenAIAutoResetCreditExpireHoursExtraKey)
 	}
 	return extra
 }
@@ -132,8 +155,18 @@ func parseOpenAIAutoResetThreshold(value any) (float64, bool) {
 	}
 }
 
+// isValidOpenAIAutoResetThreshold 接受 0（该窗口禁用，RESET-01a）或
+// [0.001, 1.0] 的启用阈值；历史账号未显式配置时仍由默认值 1.0 兜底。
 func isValidOpenAIAutoResetThreshold(value float64) bool {
-	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= openAIAutoResetCreditMinimumThreshold && value <= 1
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return false
+	}
+	return value == 0 || (value >= openAIAutoResetCreditMinimumThreshold && value <= 1)
+}
+
+func isValidOpenAIAutoResetExpireHours(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0) &&
+		value >= 0 && value <= openAIAutoResetCreditMaximumExpireHours
 }
 
 func cloneOpenAIAutoResetExtra(source map[string]any) map[string]any {

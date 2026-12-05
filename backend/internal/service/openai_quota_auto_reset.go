@@ -353,6 +353,14 @@ func (s *OpenAIQuotaAutoResetService) evaluateAccount(ctx context.Context, accou
 	}
 	assessment = s.assessUsage(usage, account, config, now)
 	available := usage.RateLimitResetCredits.AvailableCount
+	// RESET-01b：显式配置临期小时数时，最早到期的可用卡即将到期也可触发一次兑换，
+	// 即使利用率未达阈值；触发窗口标记为 expire，幂等键与 attempt 指纹沿用既有周期语义。
+	if !assessment.resetReached && openAIAutoResetExpiryDue(
+		usage.autoResetCandidates, available, config.ExpireHours,
+		assessment.utilization5h, assessment.utilization7d, now) {
+		assessment.resetReached = true
+		assessment.triggerWindow = openAIAutoResetExpiryTriggerWindow
+	}
 	if !assessment.resetReached {
 		status := OpenAIAutoResetStatusNoCredit
 		if available > 0 {
@@ -532,8 +540,9 @@ func (s *OpenAIQuotaAutoResetService) buildAssessment(account *Account, config O
 		threshold5h:   config.Threshold5h,
 		threshold7d:   config.Threshold7d,
 	}
-	reset5h := utilization5h >= config.Threshold5h
-	reset7d := utilization7d >= config.Threshold7d
+	// RESET-01a：显式 0 阈值表示该窗口禁用，不参与触发（默认值仍为 1.0）。
+	reset5h := config.Threshold5h > 0 && utilization5h >= config.Threshold5h
+	reset7d := config.Threshold7d > 0 && utilization7d >= config.Threshold7d
 	assessment.resetReached = reset5h || reset7d
 	assessment.triggerWindow = joinOpenAIAutoResetWindows(reset5h, reset7d)
 
@@ -551,6 +560,38 @@ func (s *OpenAIQuotaAutoResetService) buildAssessment(account *Account, config O
 		assessment.triggerWindow = joinOpenAIAutoResetWindows(pauseReached5h, pauseReached7d)
 	}
 	return assessment
+}
+
+// openAIAutoResetExpiryTriggerWindow 标记临期驱动（而非利用率阈值）触发的兑换。
+const openAIAutoResetExpiryTriggerWindow = "expire"
+
+// openAIAutoResetExpiryDue 报告是否应按 RESET-01b 触发一次临期兑换：配置了正的
+// 小时数、卡明细完整、最早到期的可用卡仍在有效期内且落在该窗口内，并且至少一个
+// 窗口已有用量（避免给完全空闲的账号白耗一张卡）。任一到期时间无法解析时返回
+// false，交由既有选择/失败路径处理，不在此放宽校验。
+func openAIAutoResetExpiryDue(candidates []openAIAutoResetCreditCandidate, available int, horizonHours, utilization5h, utilization7d float64, now time.Time) bool {
+	if horizonHours <= 0 || available <= 0 || len(candidates) < available {
+		return false
+	}
+	if utilization5h <= 0 && utilization7d <= 0 {
+		return false
+	}
+	horizon := time.Duration(horizonHours * float64(time.Hour))
+	var earliest time.Time
+	for _, candidate := range candidates {
+		expiry, err := time.Parse(time.RFC3339, candidate.ExpiresAt)
+		if err != nil {
+			return false
+		}
+		if earliest.IsZero() || expiry.Before(earliest) {
+			earliest = expiry
+		}
+	}
+	if earliest.IsZero() {
+		return false
+	}
+	remaining := earliest.Sub(now)
+	return remaining > 0 && remaining <= horizon
 }
 
 func joinOpenAIAutoResetWindows(fiveHour, sevenDay bool) string {

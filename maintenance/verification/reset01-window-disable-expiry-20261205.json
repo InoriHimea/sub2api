@@ -1,0 +1,89 @@
+{
+ "schema": 1,
+ "task": "RESET-01a per-window disable (explicit 0 threshold) + RESET-01b expiry-driven credit redemption (auto_reset_credit_expire_hours, 0=off)",
+ "date_utc": "2026-12-05",
+ "worktree": "F:/VsCodeProject/sub2api",
+ "base_commit": "cea424880758d7840f7777e40526ea8341219bc3",
+ "authorization": "owner directive to process TODO.md pending items oldest-first; RESET-01 was recorded as planned/deferred-with-spec. Implemented locally only: no production account configuration changed, no real credit consumed, no deployment, no model request.",
+ "files_changed": [
+  "backend/internal/service/openai_quota_auto_reset_config.go",
+  "backend/internal/service/openai_quota_auto_reset.go",
+  "backend/internal/service/openai_quota_auto_reset_test.go"
+ ],
+ "reset_01a": {
+  "semantics": "an explicit threshold of 0 disables that window; defaults stay 1.0 for accounts that never configured it",
+  "changes": [
+   "isValidOpenAIAutoResetThreshold accepts 0 or [0.001, 1.0]; NaN/Inf/negative/out-of-range still rejected",
+   "normalizeOpenAIAutoResetCreditExtra keeps an explicit 0 (default fill only happens when the key is absent) and reports the new range in OPENAI_AUTO_RESET_CREDIT_THRESHOLD_INVALID",
+   "buildAssessment gates each window on Threshold > 0 before comparing utilization",
+   "ResolveOpenAIAutoResetCreditConfig now surfaces an explicit 0 instead of silently falling back to 1.0"
+  ],
+  "intended_usage": "auto_reset_credit_5h_threshold=0 + auto_reset_credit_7d_threshold=0.95 -> 7d-only triggering"
+ },
+ "reset_01b": {
+  "new_extra_key": "auto_reset_credit_expire_hours",
+  "semantics": "0 (default) = off; >0 = when the earliest-expiring available credit expires within that many hours, trigger one redemption even below the utilization thresholds",
+  "validation": "0..8760 hours, NaN/Inf/negative/non-numeric rejected with OPENAI_AUTO_RESET_CREDIT_EXPIRE_HOURS_INVALID; key participates in the OpenAI-OAuth-parent-only account guard and is stripped by stripOpenAIAutoResetCreditManagedExtra",
+  "design_decision": "requires utilization > 0 in at least one window, so a completely idle account does not waste a credit (the open design point in the ledger is resolved conservatively)",
+  "fail_closed": [
+   "horizon <= 0, available <= 0, or len(candidates) < available -> no trigger",
+   "any unparseable RFC3339 expiry -> no trigger (existing selection/failure path keeps its own strict error)",
+   "earliest expiry already in the past -> no trigger",
+   "earliest expiry beyond the horizon -> no trigger"
+  ],
+  "preserved_invariants": [
+   "same selectOpenAIAutoResetCandidate earliest-expiring-first selection and original-credit refusal",
+   "same oarc:{account}:{creditHash}:{cycleHash} stable key, redeem request ID and idempotency coordinator",
+   "same attempt fingerprints (AttemptCycleHash/AttemptCreditHash) persisted in state",
+   "no credit ID written into persisted state (asserted by test)",
+   "lease/leader-lock, query-failure backoff and no-credit freshness logic untouched"
+  ],
+  "observability": "trigger_window records the new label \"expire\" (free-form string in state and UI); audit/log fields unchanged",
+  "query_cadence": "unchanged: the scanner already re-queries when the usage snapshot is older than openAIAutoResetSnapshotTTL, so the expiry check runs on that existing cadence without adding upstream calls"
+ },
+ "verification": {
+  "gofmt": "applied to all three files",
+  "go_build_all": "go build ./... exit 0 (BUILD_ALL_OK)",
+  "targeted_tests": {
+   "command": "go test -tags=unit -count=1 -run 'OpenAIAutoReset|OpenAIQuotaAutoReset' ./internal/service/",
+   "result": "ok 7.560s (first run), ok 0.468s (verbose confirmation run)",
+   "new_test_functions": [
+    "TestNormalizeOpenAIAutoResetCreditExtra_ZeroThresholdDisablesWindow",
+    "TestNormalizeOpenAIAutoResetCreditExtra_StillRejectsInvalidThresholds",
+    "TestNormalizeOpenAIAutoResetCreditExtra_ExpireHours",
+    "TestOpenAIAutoResetExpiryDue (9 subtests: off/no-credit/incomplete-details/idle/inside-horizon/outside-horizon/already-expired/earliest-of-many/invalid-expiry)",
+    "TestOpenAIQuotaAutoResetService_DisabledWindowDoesNotConsume",
+    "TestOpenAIQuotaAutoResetService_ExpiryHorizonConsumesBelowThreshold",
+    "TestOpenAIQuotaAutoResetService_ExpiryHorizonOffByDefault",
+    "TestOpenAIQuotaAutoResetService_ExpiryHorizonSkipsIdleAccount",
+    "TestOpenAIQuotaAutoResetService_ExpiryHorizonOutsideWindowDoesNotConsume"
+   ],
+   "all_new_tests": "PASS (verbose run shows --- PASS for each)"
+  },
+  "go_vet": "go vet -tags=unit ./internal/service/ exit 0 (VET_OK)",
+  "service_package_gate": {
+   "command": "go test -tags=unit -count=1 ./internal/service/",
+   "first_run": "FAIL after 308.055s; the captured tail contained only test log output, so the failing test name was not recorded",
+   "clean_rerun": "ok github.com/Wei-Shaw/sub2api/internal/service 307.190s (same working tree, -count=1, full log at D:/dev-cache/reset01-service-test.log)",
+   "assessment": "non-deterministic failure, not reproduced on the immediate clean rerun; all nine new RESET-01 test functions and the whole pre-existing auto-reset set pass in both the targeted and the full-package runs. Recorded honestly rather than claimed as a first-time pass; CI's full unit suite on ubuntu is the authoritative gate after push.",
+   "concurrency_note": "the first run overlapped other local CPU-heavy jobs (pnpm resolution, CI polling); the ledger already records contention flakes in this repository"
+  },
+  "contract_checks": [
+   "no other consumer of the old threshold error message (repo-wide grep)",
+   "all OpenAIAutoResetCreditConfig literals are keyed, so the added field breaks no positional construction",
+   "only openai_quota_auto_reset_test.go references auto_reset_credit keys in tests",
+   "admin create/update extra normalization chain has no closed key whitelist, so the new key flows through admin_account.go",
+   "trigger_window is a free-form display/audit string; TriggerWindowMinutes elsewhere is unrelated"
+  ]
+ },
+ "known_limitations": [
+  "frontend EditAccountModal.vue still enforces min 0.1 percent (input min=\"0.1\" and the value < 0.1 guard), so an explicit 0 (disabled window) must currently be set through the admin API; the ledger lists the frontend hint as optional and no frontend file was changed",
+  "no production account was reconfigured and no real credit was consumed; enabling either behaviour on a live account needs its own owner approval",
+  "deployment to production targets still requires the normal release window and approvals"
+ ],
+ "boundaries_observed": [
+  "no production write, restart, credential read or model/provider request",
+  "no change to idempotency, lease, fence, selection or backoff semantics",
+  "other sessions' uncommitted worktree files untouched"
+ ]
+}
