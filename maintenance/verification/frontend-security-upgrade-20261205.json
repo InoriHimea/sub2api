@@ -70,7 +70,16 @@
   },
   "typecheck": "pnpm typecheck (vue-tsc --noEmit) exit 0, no diagnostics",
   "production_build": "pnpm build (check:i18n + vue-tsc -b + vite build) exit 0, built in 2m17s; output written only inside the isolated NTFS copy (../backend/internal/web/dist there), the F: worktree's embedded dist was not touched; only the pre-existing chunk-size warning was emitted",
-  "authoritative_gate": "CI frontend-security (pnpm audit through the GitHub runner's registry) plus the CI frontend job on the pushed commit"
+  "authoritative_gate": {
+   "commit": "c54faa106f1f7f01f4e8b95b483055b68edb6b25",
+   "security_scan_run": 47499667892,
+   "security_scan_conclusion": "success",
+   "security_scan_jobs": "frontend-security success, backend-security success",
+   "ci_run": 47499667800,
+   "ci_conclusion": "success",
+   "ci_jobs": "test success, shell success, release-helpers success, golangci-lint success, frontend success",
+   "note": "the runner-side pnpm audit no longer reports the dompurify or vue-i18n/@intlify advisories, so 'Check audit exceptions' passes without any new exception; main tip is green on both workflows and is the tag candidate pending owner approval"
+  }
  },
  "usage_analysis": {
   "dompurify": "all call sites use DOMPurify.sanitize(html) or the SVG profile; no SAFE_FOR_TEMPLATES option anywhere, so the advertised bypass preconditions are absent",
