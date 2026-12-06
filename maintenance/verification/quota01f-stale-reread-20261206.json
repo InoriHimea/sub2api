@@ -1,0 +1,42 @@
+{
+  "task": "QUOTA-01f bounded display-side re-read for stale quota snapshots",
+  "date": "2026-12-06",
+  "owner_approval": "ask-form answers this round: scope=deploy_now (tag v0.2.27-1 + orchestrator reinstall window + owner clicks native Bamboo approval) and autorefresh=bounded (approve a bounded automatic re-read when the envelope reports stale, no new upstream polling). This lifts the earlier 'no new polling/push this phase' boundary for the DISPLAY-side re-read only; upstream polling/push remains out of scope.",
+  "ordering_note": "because the approved re-read changes frontend code, the sequence is: implement, verify, push, re-confirm CI + Scan double green on the NEW tip, then tag v0.2.27-1 on that tip. The earlier c016567b3e double green (CI 47611955824 five jobs + Scan 47611955800 two jobs) is retained as a historical gate record.",
+  "design": {
+    "touch_point": "frontend/src/views/admin/AccountsView.vue batch usage cache (usageBatchCache / USAGE_BATCH_CACHE_TTL = 5 min / queueBatchedUsage / flushQueuedUsageBatch)",
+    "behaviour": "when a batch response reports usage.freshness.status === 'stale', the view re-reads that account ONCE after a 2s delay, after deleting that account's cache entry so the passive read is not served the same stale snapshot for the rest of the 5-minute TTL",
+    "bounding": "usageStaleRereadSpent grants at most one automatic re-read per stale episode per account; a reading that is no longer stale clears the mark, so a later stale snapshot earns one more. If the upstream keeps failing, exactly one extra read happens and then it stops - no loop. One single timer holds all queued IDs.",
+    "no_new_upstream_polling": "the re-read is passive (force=false); whether the upstream is contacted remains governed by the backend's existing TTL/force rules",
+    "cleanup": "onUnmounted clears the timer and both Sets"
+  },
+  "files_changed": [
+    "frontend/src/views/admin/AccountsView.vue (implementation)",
+    "frontend/src/views/admin/__tests__/AccountsView.staleReread.spec.ts (new spec, 7 cases)",
+    "Makefile (FRONTEND_CRITICAL_VITEST 32 -> 33 files, following the QUOTA-01d precedent of ADDING coverage)"
+  ],
+  "backend_changed": false,
+  "verification": {
+    "new_spec": "7/7 passed (457ms) with fake timers, unrelated auto-refresh disabled to keep call counts clean",
+    "eslint": "full 'eslint .' RC=0 with zero output lines",
+    "typecheck": "vue-tsc --noEmit RC=0 with zero diagnostic lines",
+    "critical_subset_plus_accounts_view_regressions": "33 critical files + all 8 existing AccountsView specs = 40 files / 685 tests passed (65.57s)",
+    "full_frontend_suite": "396 files / 3290 tests passed, vitest's own RC=0 (285.05s). The delta versus the QUOTA-01d round's 395/3283 is exactly this spec's 1 file and 7 cases, so nothing else regressed.",
+    "exit_code_hygiene": "vitest/eslint/vue-tsc own exit codes captured separately; pipeline tail/grep RCs were not trusted"
+  },
+  "test_assertions": [
+    "a stale snapshot earns exactly one delayed passive re-read, and a still-stale follow-up does NOT earn a third call (the bound)",
+    "the cached entry is invalidated, so the page shows the newly returned fresh figure instead of the stale one for the rest of the TTL",
+    "a fresh envelope never schedules a re-read",
+    "an absent envelope (older backend) never schedules a re-read",
+    "after a non-stale reading the episode resets, so a later stale snapshot earns exactly one more re-read",
+    "unmount clears the pending re-read",
+    "an explicit user refresh still passes force=true and is not mistaken for the automatic re-read"
+  ],
+  "environment_repair_reusable_lesson": {
+    "symptom": "eslint in the disposable NTFS copy failed with \"Failed to load parser 'vue-eslint-parser' ... Cannot find module\" although the package existed",
+    "cause": "vue-eslint-parser is not a direct package.json dependency; it only exists in pnpm's hidden hoist location node_modules/.pnpm/node_modules/ and inside .pnpm/vue-eslint-parser@9.4.3_eslint@8.57.1/node_modules/. ESLint resolves the parser from .eslintrc.cjs via Node resolution walking up node_modules directories, which never visits the hidden hoist dir; NODE_PATH does not help because @eslint/eslintrc uses its own resolver.",
+    "fix": "created a top-level junction node_modules/vue-eslint-parser -> the real .pnpm package directory using Python _winapi.CreateJunction(target, link) (must import _winapi). cmd //c 'mklink /J' does NOT work from the MSYS bash tool: path mangling swallows the command and it only prints the Windows banner.",
+    "scope": "repairs ONLY the disposable copy; repo package.json, lockfile, .npmrc and CI gates untouched"
+  }
+}

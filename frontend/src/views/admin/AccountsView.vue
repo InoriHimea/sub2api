@@ -798,6 +798,18 @@ let usageBatchFlushTimer: ReturnType<typeof setTimeout> | null = null
 let queuedUsageBatchForce = false
 let usageBatchRequestToken = 0
 
+// QUOTA-01f: bounded display-side re-read. When the backend envelope reports a
+// stale snapshot, re-read that account ONCE after a short delay so a newly
+// collected figure is not hidden behind the 5-minute batch cache. Each account
+// gets at most one automatic re-read per stale episode; a reading that is no
+// longer stale clears the mark. The re-read is passive (force=false), so whether
+// the upstream is contacted stays governed by the backend's existing TTL/force
+// rules - this adds no upstream polling.
+const USAGE_STALE_REREAD_DELAY = 2000
+const usageStaleRereadQueued = new Set<number>()
+const usageStaleRereadSpent = new Set<number>()
+let usageStaleRereadTimer: ReturnType<typeof setTimeout> | null = null
+
 const buildDefaultTodayStats = (): WindowStats => ({
   requests: 0,
   tokens: 0,
@@ -841,6 +853,27 @@ const handleAccountUsageLoaded = (accountID: number, usage: AccountUsageInfo) =>
   setUsageBatchState(accountID, usage, null)
 }
 
+const scheduleStaleUsageReread = (accountIDs: number[]) => {
+  for (const accountID of accountIDs) {
+    if (usageStaleRereadSpent.has(accountID)) continue
+    usageStaleRereadQueued.add(accountID)
+  }
+  if (usageStaleRereadQueued.size === 0 || usageStaleRereadTimer !== null) return
+  usageStaleRereadTimer = setTimeout(() => {
+    usageStaleRereadTimer = null
+    const due = Array.from(usageStaleRereadQueued)
+    usageStaleRereadQueued.clear()
+    for (const accountID of due) {
+      usageStaleRereadSpent.add(accountID)
+      // Invalidate the cached entry, otherwise the passive read would be served
+      // the same stale snapshot for the rest of the 5-minute TTL.
+      usageBatchCache.delete(accountID)
+      const account = accounts.value.find(item => item.id === accountID)
+      if (account) queueBatchedUsage(account)
+    }
+  }, USAGE_STALE_REREAD_DELAY)
+}
+
 const flushQueuedUsageBatch = async () => {
   usageBatchFlushTimer = null
   const accountIDs = Array.from(pendingUsageBatchIds)
@@ -866,6 +899,7 @@ const flushQueuedUsageBatch = async () => {
     const nextErrors = { ...usageBatchErrorByAccountId.value }
     const nextLoading = { ...usageBatchLoadingByAccountId.value }
 
+    const staleRereadIds: number[] = []
     for (const accountID of accountIDs) {
       const key = String(accountID)
       if ((usageBatchRequestTokenByAccountId.value[key] ?? 0) !== requestTokensByAccount[key]) {
@@ -880,11 +914,20 @@ const flushQueuedUsageBatch = async () => {
       } else {
         usageBatchCache.delete(accountID)
       }
+      if (usage?.freshness?.status === 'stale') {
+        staleRereadIds.push(accountID)
+      } else {
+        // A reading that is no longer stale ends the episode, so a later stale
+        // snapshot earns one fresh automatic re-read.
+        usageStaleRereadSpent.delete(accountID)
+        usageStaleRereadQueued.delete(accountID)
+      }
     }
 
     usageBatchByAccountId.value = nextUsage
     usageBatchErrorByAccountId.value = nextErrors
     usageBatchLoadingByAccountId.value = nextLoading
+    if (staleRereadIds.length > 0) scheduleStaleUsageReread(staleRereadIds)
   } catch (error) {
     const nextErrors = { ...usageBatchErrorByAccountId.value }
     const nextLoading = { ...usageBatchLoadingByAccountId.value }
@@ -2678,6 +2721,12 @@ onUnmounted(() => {
     clearTimeout(usageBatchFlushTimer)
     usageBatchFlushTimer = null
   }
+  if (usageStaleRereadTimer !== null) {
+    clearTimeout(usageStaleRereadTimer)
+    usageStaleRereadTimer = null
+  }
+  usageStaleRereadQueued.clear()
+  usageStaleRereadSpent.clear()
   pendingUsageBatchIds.clear()
   window.removeEventListener('scroll', handleScroll, true)
   window.removeEventListener('resize', handleViewportResize)
