@@ -243,5 +243,52 @@
       "not_done": "installing is a shared-server write and belongs to an approved release window; only read-only comparison was performed"
     },
     "owner_only_gates": ["tag approval on the exact tip after re-confirming CI + Scan double green", "native Bamboo Release approval click", "gateway3 window and acceptance", "sub2api3 window with the same immutable artifact", "per-target check that saved 429/529 values are not overwritten"]
+  },
+  "upstream_intake_conflict_preview": {
+    "method": "git merge-tree --write-tree --messages HEAD 8cd45b9990521fbf343bc9eb0dfbd40b76b0ad81 (git 2.55.0.windows.5). Pure in-memory merge: no ref, no index, no worktree change; only loose objects written. Nothing merged, committed or pushed.",
+    "merge_base": "4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5 (the recorded intake commit)",
+    "exit_status": 1,
+    "result_tree": "17138f6a49b175533bb27dc2029bfbfbf3d10fb8",
+    "conflicted_files": 3,
+    "conflict_hunks_total": 7,
+    "detail": [
+      {
+        "file": "backend/internal/service/account_usage_service.go",
+        "hunks": 1,
+        "location": "antigravity failure branch inside the singleflight closure (merged lines 1326-1332)",
+        "head_side": "enrichUsageWithAccountError(degraded, account) plus the QUOTA-01c s.retainAntigravityQuotaOnFailure(account, degraded)",
+        "upstream_side": "empty - upstream removed the inline enrichment here",
+        "upstream_refactor": "upstream added accessTokenHash [sha256.Size]byte to antigravityUsageCache, keyed cachedAntigravityUsage and the flight key by it, and moved enrichment into a new antigravityUsageWithAccountStatus(raw, account) wrapper applied at the cache-hit and final return points; that wrapper copies the struct (usage := *raw) before calling enrichUsageWithAccountError",
+        "recommended_resolution": "take the upstream side (drop the inline enrichUsageWithAccountError) but KEEP s.retainAntigravityQuotaOnFailure(account, degraded). Keeping both would double-apply enrichment, since the wrapper already enriches a copy at the return points. Retention must stay inside the failure branch so the retained figures are what gets cached.",
+        "fork_calls_verified_surviving_automerge": ["retainAntigravityQuotaOnFailure (merged line 1330)", "persistAntigravitySnapshot (merged line 1349)"]
+      },
+      {
+        "file": "frontend/package.json",
+        "hunks": 2,
+        "conflict": "vue-i18n ^11.4.19 (fork) vs ^11.4.25 (upstream); @intlify/message-compiler 11.4.19 (fork) vs 11.4.25 (upstream)",
+        "recommended_resolution": "take upstream's 11.4.25 for both. It is >= the security floor 11.4.19 required by GHSA-9qc3-h48f-7h96, and it matches what the fork's lockfile already resolved in practice, so this aligns the declared range with reality rather than weakening the advisory fix. dompurify auto-merged; the fork's override stays."
+      },
+      {
+        "file": "frontend/pnpm-lock.yaml",
+        "hunks": 4,
+        "recommended_resolution": "do not hand-merge. Fix package.json first, then regenerate the lockfile with the CI-matching pnpm 9.15.9 in an NTFS copy (F: is exFAT), verify the resolved versions are >= the patched floors, confirm no unrelated package add/remove, and re-run the real-registry audit plus tools/check_pnpm_audit_exceptions.py. The Nexus audit endpoint returns 500 and makes that script exit 0 falsely, so use the public registry and treat CI as authoritative."
+      }
+    ],
+    "clean_automerge_notable": [
+      "frontend/src/components/account/AccountUsageCell.vue (QUOTA-01d)",
+      "frontend/src/components/account/__tests__/AccountUsageCell.spec.ts",
+      "frontend/src/types/index.ts (UsageFreshness)",
+      "frontend/src/i18n/locales/en/admin/accounts.ts and zh/admin/accounts.ts",
+      "frontend/src/components/account/EditAccountModal.vue and its spec (RESET-01)",
+      "backend/internal/service/antigravity_quota_fetcher.go - upstream changed 9 lines but they do not overlap the fork side",
+      "backend/internal/config/config.go, failover_loop.go, gateway handlers, openai_* services, ratelimit_service.go, deploy compose files"
+    ],
+    "non_conflict_intake_requirements": [
+      "upstream adds migration 243_ollama_cloud_channel_monitor_provider.sql (306 SQL vs fork 305) and changes ent/schema/channel_monitor.go and channel_monitor_request_template.go, so this intake is NOT zero-migration: it needs migration-hash profile approval and a data rollback plan",
+      "429 changed files require the full regression gates: unit-tagged suite, owned PostgreSQL/Redis/HTTP integration, frontend production build and suite, browser/CLI smoke",
+      "upstream.lock.json intake fields and the upstream-main anchor update only after a reviewed intake"
+    ],
+    "conclusion": "the intake is far more tractable than the raw 208-commit/429-file distance suggests: 7 conflict hunks in 3 files, one of which is a 3-line semantic decision, two are version bumps that satisfy the existing security floor, and the lockfile is regenerated rather than merged. All QUOTA-01d frontend work and RESET-01 auto-merge cleanly.",
+    "not_done": "no merge performed, no branch or ref created or moved, no worktree added, nothing committed or pushed from the preview; the result tree exists only as loose objects for inspection"
   }
 }
