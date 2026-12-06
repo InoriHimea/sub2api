@@ -332,9 +332,17 @@ func TestCommandCodeGatewayPassesThroughCatalogProtocols(t *testing.T) {
 		url  string
 		body []byte
 	}
+	// Every forward call must own a distinct catalog key. time.Now().UnixNano()
+	// alone is NOT unique on a host with a coarse clock: Windows returns the same
+	// value for rapid successive calls, so all four calls below would share one
+	// host and one modelProtocolCatalogKey. The "catalog unavailable" case would
+	// then still read the first call's catalog, because store() deliberately keeps
+	// the last good models while a refresh is in backoff. A monotonic counter makes
+	// the host unique by construction instead of relying on clock resolution.
+	var forwardSeq atomic.Uint64
 	forward := func(t *testing.T, ingress routingMatrixIngress, model string, catalog map[string][]string) observation {
 		t.Helper()
-		base := fmt.Sprintf("http://cc-%s-%d.example", strings.ReplaceAll(t.Name(), "/", "-"), time.Now().UnixNano())
+		base := fmt.Sprintf("http://cc-%s-%d-%d.example", strings.ReplaceAll(t.Name(), "/", "-"), time.Now().UnixNano(), forwardSeq.Add(1))
 		account := commandCodeTestAccount(12)
 		account.Credentials["api_base_urls"] = map[string]any{
 			APIProtocolChatCompletions: base + "/provider/v1",

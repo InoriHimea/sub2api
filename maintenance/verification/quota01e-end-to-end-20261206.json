@@ -1,0 +1,228 @@
+{
+  "task": "QUOTA-01e end-to-end A->B acceptance over a real HTTP upstream, plus the quantified quota-feedback latency budget",
+  "date": "2026-12-06",
+  "trigger": "owner instruction: see what tasks remain, finish them, then deploy together",
+  "repository": "F:/VsCodeProject/sub2api",
+  "scope_boundary": {
+    "production_code_changed": false,
+    "credentials_read": false,
+    "model_requests_sent": false,
+    "production_accessed": false,
+    "polling_or_push_added": false,
+    "permission_contract_changed": false,
+    "tags_moved_or_deleted": false,
+    "upstream_merged": false,
+    "note": "test-only addition; the upstream is a local httptest mock and the account carries synthetic tokens"
+  },
+  "gap_found": {
+    "acceptance_item": "TODO.md QUOTA-01 line 196: 'A->B refresh propagates end-to-end'",
+    "finding": "the 21 existing QUOTA-01 tests contain ZERO httptest usage",
+    "evidence": {
+      "account_usage_service_quota01_test.go": {"test_funcs": 5, "httptest_occurrences": 0},
+      "account_usage_quota01c_test.go": {"test_funcs": 16, "httptest_occurrences": 0}
+    },
+    "consequence": "01a's forced-refresh fix was only proven to delete a cache entry at the service seam; it was never proven that an explicit refresh actually reaches the upstream over HTTP and returns the new figure",
+    "closed_by": "backend/internal/service/account_usage_quota01e_test.go (4 new cases, unit build tag)"
+  },
+  "new_tests": [
+    {
+      "name": "TestQuota01eEndToEndAtoBPropagationOverHTTP",
+      "result": "PASS",
+      "duration": "0.10s",
+      "chain": "httptest upstream -> antigravity.Client -> FetchQuota -> AccountUsageService.getUsageForAccount -> freshness envelope",
+      "assertions": [
+        "A (remainingFraction 0.75) arrives as utilization 25 with exactly 1 upstream call",
+        "a second passive read inside the TTL is served from cache: upstream call count stays 1",
+        "after the upstream switches to B (0.25), a passive read STILL shows 25 and still makes no upstream call - this is the collection-fresh/display-stale delay made explicit",
+        "an explicit force refresh makes exactly 1 more upstream call (total 2) and returns 75, proving B propagated end-to-end",
+        "the refreshed envelope is fresh, source=upstream_api, last_success_at strictly advanced, failure_count 0",
+        "a following passive read serves 75 from cache with no extra upstream call"
+      ],
+      "measured_hops": {
+        "first_upstream_read": "36.052ms",
+        "forced_A_to_B_refresh": "26.692ms",
+        "total_upstream_calls": 2
+      }
+    },
+    {
+      "name": "TestQuota01eConcurrentForcedRefreshHitsUpstreamOnce",
+      "result": "PASS",
+      "duration": "0.28s",
+      "assertions": [
+        "8 concurrent forced refreshes for one account collapse into exactly 1 upstream fetchAvailableModels call",
+        "all 8 callers receive the same shared figure (utilization 50)",
+        "the leader is parked inside the HTTP handler; the final count assertion runs only after every caller returned, so a late caller starting its own flight would still be caught"
+      ],
+      "determinism_note": "uses the repo's established leader-hold pattern (precedent TestQuota01CodexProbeCollapsesConcurrentRefreshes) rather than asserting on a fixed sleep alone"
+    },
+    {
+      "name": "TestQuota01eUpstreamFailureRetainsLastGoodOverHTTP",
+      "result": "PASS",
+      "duration": "0.07s",
+      "assertions": [
+        "a real HTTP 500 still returns a degraded snapshot rather than an error",
+        "the failure stays visible (Error non-empty)",
+        "the last successful utilization 25 is retained, never zeroed",
+        "envelope status=stale, last_success_at EQUALS the earlier success moment (not the failure moment), failure_count=1, last_error non-empty",
+        "recovery over the same real chain returns 75, status=fresh, failure_count reset to 0, last_success_at advanced"
+      ]
+    },
+    {
+      "name": "TestQuota01eCleanReadingIsPersistedOverHTTP",
+      "result": "PASS",
+      "duration": "0.42s",
+      "assertions": [
+        "a clean reading reached through HTTP writes both extra keys via the wired repository",
+        "an unchanged reading does NOT rewrite the row (figures-only digest)",
+        "a degraded reading never overwrites the durable snapshot"
+      ]
+    }
+  ],
+  "injection_seam": {
+    "mechanism": "override the package-level antigravity.BaseURLs to the mock server URL and reset antigravity.DefaultURLAvailability, both restored via t.Cleanup",
+    "precedent": "internal/service/antigravity_quota_fetcher_test.go:430-437 and :653-658",
+    "production_code_touched": false
+  },
+  "pre_deploy_risk_cleared": {
+    "question": "is the QUOTA-01c Antigravity persistence actually wired, or dead code that still loses figures on restart?",
+    "answer": "wired and live",
+    "evidence": [
+      "persistAntigravitySnapshot / loadAntigravitySnapshot / retainAntigravityQuotaOnFailure are all methods on *AccountUsageService, not a separately injected store",
+      "they use s.accountRepo.UpdateExtra; accountRepo is injected in the constructor at account_usage_service.go:373/386",
+      "storage is the account's existing Extra JSON keys antigravity_quota_snapshot / antigravity_quota_snapshot_at, so NO migration is required (consistent with the zero-migration release delta)",
+      "UpdateExtra has MERGE semantics, proven by repository/account_repo_integration_test.go:1475 TestUpdateExtra_MergesFields, so other Extra keys are not wiped",
+      "degraded or forbidden responses never overwrite the last good figures (antigravity_quota_persistence.go:88-90)",
+      "a figures-only digest prevents a rewrite on every refresh just because the sample time moved (:104-107)"
+    ]
+  },
+  "latency_budget_measured_readonly": {
+    "backend": [
+      {"hop": "API success cache (incl. Antigravity clean reading)", "value": "3 min", "source": "internal/service/account_usage_service.go:128 apiCacheTTL"},
+      {"hop": "Antigravity recoverable-error cache", "value": "1 min", "source": "internal/service/account_usage_service.go:130 antigravityErrorTTL"},
+      {"hop": "Antigravity forbidden/banned cache", "value": "3 min (apiCacheTTL)", "source": "internal/service/account_usage_service.go:1534"},
+      {"hop": "scheduled billing probe interval", "value": "default 30 min, legal 5..1440, cycle tick 1 min", "source": "internal/service/upstream_billing_probe.go:40-43"},
+      {"hop": "passive response-header sampling", "value": "no timer; updates only when real traffic passes", "source": "passive usage path"},
+      {"hop": "explicit force refresh", "value": "bypasses the success cache since QUOTA-01a; measured 26.692ms end-to-end against a local mock", "source": "this round's measurement"}
+    ],
+    "frontend": [
+      {"hop": "accounts page batch usage cache", "value": "5 min (USAGE_BATCH_CACHE_TTL = 5*60*1000), invalidated by a per-account config fingerprint refreshKey", "source": "frontend/src/views/admin/AccountsView.vue:795,917"},
+      {"hop": "automatic usage re-read while the page stays open", "value": "NONE - zero setInterval for usage in AccountsView", "source": "grep of AccountsView.vue"}
+    ],
+    "attribution_conclusion": "after 01a made explicit refresh bypass the 3-minute success cache and 01c/01d made staleness visible, the largest remaining and cheapest-to-fix delay is on the DISPLAY side: the page caches batch usage for 5 minutes and never re-reads on its own, so a user watching the page keeps seeing old figures even after the backend has collected new ones. The 30-minute scheduled probe interval is an existing configuration surface (adjustable within 5..1440), not a code defect.",
+    "owner_decision_required": "TODO.md QUOTA-01 lines 195/198 explicitly forbid adding polling/push in this phase, so NO automatic re-read was implemented. Whether to add a bounded automatic re-read (invalidate the frontend cache when the envelope reports stale) or a push channel is the owner's call on that recorded boundary.",
+    "not_done": "no real production delay was measured; that needs the owner's credential purpose and observation window. The numbers above are the structural budget from source plus a local mock measurement."
+  },
+  "remaining_task_inventory": {
+    "assistant_executable_remaining_after_this_round": "none identified; every other section's open items are owner-only",
+    "owner_only": [
+      "OPS-SEC-01: revoke and rotate the exposed Bitbucket credential (live exposure, owner-only, quick)",
+      "next release: tag approval on the exact tip after re-confirming CI + Scan double green, native Bamboo Release approval click, gateway3 window and acceptance, then sub2api3 window with the same immutable artifact",
+      "HOUR-01: dedicated real-consumer usage.hourly.read credential purpose plus closed-hour reconciliation",
+      "CACHE-01: credential read, observation window, and ONE read-only check of ops_runtime_log_config.request_retention_days vs config dashboard_aggregation.retention.usage_logs_days (default 90) to decide the retention hypothesis",
+      "ERR-429-529: comparable-window causality observation, and the review item 3 tradeoff (503/529 Retry-After passthrough vs the 429 300s clamp)",
+      "DELIVERY-01: clear the 3 leftover GET-attempt entries in the Bamboo system error list (needs webSudo; cosmetic only)",
+      "CD-08: restart activation permit if the deployment agent is restarted",
+      "PROVIDER-01: AWS Quick private OAuth login, dedicated Gateway Key, real model catalog, single-user Sub2API admission, then real Chat/SSE/cancel/usage",
+      "QUOTA-01 display-side decision: whether to allow a bounded automatic re-read or push (see latency_budget_measured_readonly.owner_decision_required)"
+    ],
+    "deliberately_not_done": {
+      "upstream_intake": "upstream/main is 208 commits / 429 files past the recorded intake. A read-only git merge-tree preview shows only 3 conflicted files and 7 hunks, but the intake adds migration 243_ollama_cloud_channel_monitor_provider.sql plus ent schema changes, which would turn this release from zero-migration into one needing migration-hash approval and a data rollback plan, and it requires independent conflict review plus full regression gates. Not implied by this instruction.",
+      "conflict_preview_evidence": "maintenance/verification/todo-oldest-first-20261206.json -> upstream_intake_conflict_preview"
+    }
+  },
+  "ci_coverage": {
+    "finding": "the new unit-tagged file is automatically covered by the authoritative gate; no workflow or Makefile change was needed",
+    "chain": ".github/workflows/backend-ci.yml:41 runs 'make test-unit' -> backend/Makefile:17-18 'go test -tags=unit ./...'",
+    "reminder": "without -tags=unit these cases are SKIPPED, so any local rerun must carry the tag"
+  },
+  "release_batch_readiness": {
+    "measured_readonly": true,
+    "next_tag": {
+      "recommended": "v0.2.27-1",
+      "rationale": "fork-only increment following the established v0.2.23-1 / v0.2.23-2 precedent, not an upstream version bump",
+      "availability": "ABSENT on the fork remote, so free to create (checked via git/matching-refs/tags/v0.2.2)",
+      "precedent_resolved": {"v0.2.23-1": "annotated baf68066c6 -> commit a287f8a4f3", "v0.2.23-2": "annotated 282610f737 -> commit d9e9965df6", "v0.2.27": "annotated 0cc8569b9e -> commit 41f922845e"},
+      "semver_gate": "scripts/ci/build_release.py:101-107 STRICT_SEMVER_RE accepts a numeric prerelease, so v0.2.27-1 passes; resolve_tag_and_sha requires EXACTLY ONE v-prefixed strict-SemVer tag pointing at HEAD and GITHUB_REF/GITHUB_SHA to match it",
+      "local_tag_shadowing": "the local v0.2.27 is the UPSTREAM tag (-> 4f41f253f) and does not point at the new tip, so it cannot collide with v0.2.27-1 at that commit; CI checks out origin tags only. No tag was moved or deleted.",
+      "version_file": "NO bump needed. build_release.py never reads backend/cmd/server/VERSION (zero references); the precedent v0.2.23-1/-2 shipped with VERSION 0.2.22 while the tag said 0.2.23-1. VERSION stays 0.2.27.",
+      "runtime_version_expectation": "build_release.py:342-347 injects -X main.Version=<tag-derived version>, and cmd/server/main.go init() returns early when Version is already set, so the released binary reports 0.2.27-1 (NOT the embedded 0.2.27). Acceptance must expect version 0.2.27-1 plus the exact new commit."
+    },
+    "runtime_payload": "QUOTA-01a/b/c/d only; QUOTA-01e is test-only and changes no runtime behaviour. RESET-01a/b and the frontend security upgrade are already inside v0.2.27.",
+    "migration_delta": "still EMPTY (305 SQL on both sides, no ent schema change), so no migration-hash approval and rollback stays a pure binary/image swap. The Antigravity snapshot uses the existing account Extra JSON column.",
+    "blocking_gap_still_open": {
+      "item": "the deploy VM's installed orchestrator predates the REST-pins increment",
+      "installed_sha256": "ca065f1c... (42415 bytes)",
+      "main_sha256": "3d9a63449dec1056a77de0fed95fa46298ecc374c55b52114aafce1c7d147b55 (45799 bytes)",
+      "consequence": "cmd_pins on that VM still demands --bamboo-cookie / DELIVERY_BAMBOO_COOKIE, both forbidden by the no-secrets-in-argv/env rule, so the pins phase cannot run unattended there",
+      "fix": "reinstall release_delivery.py from the exact release commit (install -o root -g bamboo -m 0550 to a temp name in the same directory, then mv -f; keep the old version for rollback). It is NOT in CONTROLLER_FILES, so no controller reinstall is needed and the controller phase will self-report 'already installed' when identity matches.",
+      "status": "NOT done - a shared-server write belonging to an approved release window; only a read-only comparison was performed"
+    },
+    "owner_gates_in_order": [
+      "re-confirm CI + Security Scan double green on the exact final tip (a docs/evidence commit moves the tip)",
+      "approve and create the annotated tag v0.2.27-1 on that tip via the Git Data API (git transport to github.com:443 is reset; api.github.com works)",
+      "reinstall the orchestrator from that release commit inside the approved window",
+      "native Bamboo Release approval click (never signed by PAT or relay)",
+      "gateway3 window, then independent acceptance",
+      "sub2api3 window with the same immutable artifact, then acceptance",
+      "per-target check that the saved 429/529 values were not overwritten"
+    ],
+    "deploy_vm_readonly_recheck_20261206": {
+      "access": "ssh -F C:/Users/25321/.ssh/sub2api-deploy-agent-01.conf sub2api-deploy-agent-01, sudo -n, READ-ONLY commands only",
+      "installed_orchestrator": {"sha256": "ca065f1c53ff8fe6636a2ffbc5f35a13d716d5c55047124bda2895008cd83f1e", "bytes": 42415, "owner_mode": "root:bamboo 550", "predates_rest_pins": true},
+      "controller_current": "/data/sub2api-cd/controllers/b696987db714373c12112e7cb37c169c40d5377228dc8cba003d7c98694a0f36",
+      "controller_identity_recomputed_from_main": "b696987db714373c12112e7cb37c169c40d5377228dc8cba003d7c98694a0f36",
+      "controller_identity_match": true,
+      "controller_reinstall_needed": false,
+      "controller_file_delta_since_release_commit": "EMPTY - all nine CONTROLLER_FILES are byte-identical between 41f922845e and HEAD",
+      "identity_computation_note": "computed from git blob bytes (git show HEAD:scripts/ci/<file>), NOT from the CRLF worktree, because core.autocrlf=true would otherwise distort every hash. Formula: sha256 of json.dumps({name: sha256(bytes)}, sort_keys=True, separators=(',',':')).",
+      "production_journal": {"tag": "v0.2.27", "status": "succeeded", "in_flight_run": false},
+      "conclusion": "the ONLY shared-server write the next release needs is reinstalling release_delivery.py from the exact release commit; the controller phase will self-report 'already installed' and reuse the pinned identity. No controller flip, no target-side change and no service restart was performed in this recheck."
+    }
+  },
+  "full_suite_flake_root_cause": {
+    "symptom": "the authoritative full unit suite (go test -tags=unit ./internal/service/ -count=1) FAILED on the first run after adding QUOTA-01e; tail showed only logs, no test name",
+    "failing_test": "TestCommandCodeGatewayPassesThroughCatalogProtocols",
+    "assertion": "internal/service/model_protocol_catalog_test.go:374 - expected the URL to end with /provider/v1/chat/completions, got /provider/v1/responses",
+    "rc_trap": "the first run printed FULL_SUITE_RC=0, which was the exit code of 'tail' in the pipeline, NOT of go test. The rerun captured go test's own code: GO_TEST_RC=1.",
+    "not_a_flake": true,
+    "reproduced": "isolated single run passes (ok 0.177s), but -count=200 fails repeatedly",
+    "root_cause": [
+      "the test's forward closure builds a supposedly unique host from time.Now().UnixNano() and is called four times in rapid succession within one test",
+      "on this Windows host the clock is coarse: a probe of 4 rapid time.Now().UnixNano() calls over 2000 rounds found duplicates in 2000/2000 rounds, 6000 duplicate values out of 8000 calls",
+      "so all four calls share one host and therefore one modelProtocolCatalogKey (url#account=12)",
+      "production store() with err != nil sets retryAt and RETURNS EARLY without clearing entry.models (model_protocol_catalog.go:121-124) - deliberately retaining the last good catalog during backoff",
+      "consequently the 'catalog unavailable' case at :373 still reads the catalog stored by the first call, takes the passthrough branch to /responses, and the assertion fails"
+    ],
+    "why_ci_is_green": "Linux runners have nanosecond clock resolution, so the four hosts differ and the keys never collide; this is a Windows-only test defect",
+    "unrelated_to_this_round": "the test covers CommandCode catalog protocol passthrough, not quota; no QUOTA-01 file is imported by it. Static check also confirmed no t.Parallel() test reads antigravity.BaseURLs or DefaultURLAvailability, and the new file has zero t.Parallel(), so the new tests' package-level override cannot leak (Go runs top-level sequential tests before releasing parallel ones, and t.Cleanup restores).",
+    "defect_scope_bounded": {
+      "model_protocol_catalog_test.go:252": "uses UnixNano for ACCOUNT IDs (id, id+1, id+2) and has a t.Cleanup deleting the shared store entries, so a collision is tolerable - not the defect",
+      "model_protocol_catalog_test.go:388": "TestCommandCodeGatewayFetchesModelCatalog and TestProtocolRules* ran -count=200 with ZERO failures - not affected",
+      "conclusion": "only the forward closure's host construction needed hardening"
+    },
+    "fix": {
+      "kind": "test hardening, not assertion weakening",
+      "change": "added a monotonic atomic.Uint64 counter (forwardSeq) inside the test and appended forwardSeq.Add(1) to the host, making each forward call's host unique BY CONSTRUCTION instead of relying on clock resolution",
+      "assertions_preserved_verbatim": true,
+      "production_store_semantics_unchanged": true,
+      "workflow_or_makefile_changed": false,
+      "note": "the ledger had twice recorded this same test as 'flake' without fixing the cause; this round proved the mechanism and removed it"
+    }
+  },
+  "verification_final": {
+    "targeted_new_cases": "go test -tags=unit ./internal/service/ -run TestQuota01e -count=1 -v -> 4/4 PASS (ok 13.273s)",
+    "hardened_case_stress": "go test -tags=unit -run TestCommandCodeGatewayPassesThroughCatalogProtocols -count=200 -> ok 6.859s, 0 FAIL (before the fix the same command failed repeatedly)",
+    "authoritative_full_suite": {
+      "command": "go test -tags=unit ./internal/service/ -count=1",
+      "go_test_exit_code": 0,
+      "result": "ok github.com/Wei-Shaw/sub2api/internal/service 294.995s",
+      "before_fix": "FAIL 323.121s and FAIL 307.057s on two consecutive runs",
+      "log": "D:/dev-cache/q01e-full-run3.log"
+    },
+    "gofmt": "both touched test files clean (gofmt -l empty)",
+    "go_vet": "go vet -tags=unit ./internal/service/ exit 0",
+    "backend_change_surface": "exactly two TEST files: new account_usage_quota01e_test.go and the host-uniqueness hardening in model_protocol_catalog_test.go. ZERO production code changed, so downstream packages were not re-run.",
+    "ci_gate_coverage": "backend-ci.yml:41 make test-unit -> backend/Makefile:17-18 go test -tags=unit ./... ; the new cases are covered automatically, no workflow or Makefile edit",
+    "exit_code_hygiene": "pipeline RCs from tail/grep were NOT trusted as test results; go test's own exit code was captured separately in every authoritative run"
+  }
+}
