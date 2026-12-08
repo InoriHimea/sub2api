@@ -161,10 +161,12 @@ func (s *GatewayService) MarkAccountPoolCooldownIfExhausted(ctx context.Context,
 	if err != nil {
 		return
 	}
-	resolvedPlatform, forced, err := s.resolvePlatform(ctx, resolvedID, group, model)
+	resolvedCtx, resolvedPlatform, forced, err := s.resolvePlatform(ctx, resolvedID, group, model)
 	if err != nil {
 		return
 	}
+	ctx = resolvedCtx
+
 	accounts, _, err := s.listSchedulableAccounts(ctx, resolvedID, resolvedPlatform, forced)
 	if err == nil && accountPoolFailuresCover(accounts, failedIDs) {
 		s.MarkAccountPoolCooldown(groupID, model, platform, statusCode)

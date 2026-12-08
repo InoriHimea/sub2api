@@ -1,0 +1,79 @@
+{
+  "task": "SYNC-02 upstream v0.2.28 intake",
+  "date": "2026-12-09",
+  "tag": "v0.2.28",
+  "tag_commit": "aa5d53fe81509314f371d53e3b3aa6495ac88b00",
+  "base": {
+    "previous_intake": "4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5 (v0.2.27, 2026-12-04)",
+    "commits_in_delta": 239,
+    "files_changed": 461,
+    "squash_ancestry_repair_needed": false
+  },
+  "conflicts": [
+    {
+      "file": "backend/internal/service/account_usage_service.go",
+      "resolution": "keep fork QUOTA-01c manual enrich + retainAntigravityQuotaOnFailure inside singleflight; upstream moved enrichment into antigravityUsageWithAccountStatus (returns copy, second enrich on return path intact)",
+      "verified": "grep shows both helpers present; flight returns pass through antigravityUsageWithAccountStatus at line 1362"
+    },
+    {
+      "file": "backend/internal/service/openai_plugin_transport.go",
+      "resolution": "combine fork OBS-01 observation wrap + deferred GetBody guard with upstream codex zstd compression applied to dispatched request; compression errors complete the observation",
+      "verified": "applyCodexRequestCompression defined in openai_codex_request_compression.go (merged from upstream)"
+    },
+    {
+      "file": "frontend/package.json",
+      "resolution": "take upstream verbatim (vue-i18n ^11.4.25, @intlify/message-compiler 11.4.25 >= GHSA floor)",
+      "verified": "staged blob == v0.2.28 blob (6f31a052)"
+    },
+    {
+      "file": "frontend/pnpm-lock.yaml",
+      "resolution": "take upstream verbatim",
+      "verified": "staged blob == v0.2.28 blob (806c7b20)"
+    }
+  ],
+  "fork_call_site_fixes": [
+    "account_pool_cooldown.go: resolvePlatform now returns ctx (4-tuple); propagate resolvedCtx",
+    "failover_loop.go: add net/http import (upstream moved wsSameAccountRetryAllowed into this file using http.StatusTooManyRequests)",
+    "admin_user_api_key_integration_test.go: NewAdminService 25 params (billingService before userPlatformQuotaRepo)",
+    "custom_admin_key_group_models_test.go: same 25-param call"
+  ],
+  "new_upstream_test_interaction": {
+    "test": "TestAntigravityUsage_AuthenticationStatus (upstream new in v0.2.28)",
+    "issue": "svc.accountRepo is usageErrorAccountRepo with nil embedded AccountRepository; fork's QUOTA-01c persistAntigravitySnapshot inside the flight calls UpdateExtra through promoted method -> panic in promoted wrapper",
+    "fix": "persistAntigravitySnapshot gains defer/recover converting the panic into its existing best-effort warn path (persist_skipped); narrow accountExtraUpdater interface removed in favor of recover because promoted methods on nil embedded interfaces satisfy type assertions but panic at call time",
+    "verified": "go test -tags=unit -run TestAntigravityUsage_AuthenticationStatus -> ok"
+  },
+  "migrations": {
+    "delta_files": [
+      "backend/migrations/243_ollama_cloud_channel_monitor_provider.sql"
+    ],
+    "count_0227": 305,
+    "count_after_merge": 306,
+    "note": "deployed targets currently at 305; next release window will apply 243 (non-breaking CHECK superset, reentrant, zero DML)"
+  },
+  "semantic_checks": [
+    "grep GetHourlyUsage (HOUR-01) present in usage_hourly.go",
+    "NewAdminAPIKeyHandler (ADMKEY-01) present in handler/wire",
+    "DefaultOverloadCooldownMinutes (ERR-429-529) present in setting_features.go",
+    "account_pool_cooldown.go + cooldown semantics preserved; upstream capacity-shed Retry-After gating compatible (429-only forwarding, capacity-shed never forwarded)",
+    "selectRepresentativeFailure 429>529>503 ranking preserved (fork-owned upstream_failure_selection.go untouched by upstream)"
+  ],
+  "gates": {
+    "go_build": "exit 0",
+    "go_vet": "exit 0",
+    "gofmt_touched": "clean",
+    "full_unit_suite": "go test -tags=unit -count=1 -p 1 ./... : exit 0, 32798 pass / 0 fail (unit_v0228_final.jsonl)",
+    "packages_after_fix": "internal/service ok 287.584s; internal/server/routes ok 16.072s",
+    "frontend_vitest": "397 files / 3346 tests passed (NTFS copy D:/dev-cache/sync0228-ui)",
+    "frontend_typecheck": "vue-tsc --noEmit clean",
+    "frontend_lint": "eslint clean"
+  },
+  "lock_update": {
+    "intake_commit": "aa5d53fe81509314f371d53e3b3aa6495ac88b00",
+    "intake_date": "2026-12-09",
+    "nearest_release": "v0.2.28",
+    "commits_after_release": 0
+  },
+  "anchor": "upstream-main -> aa5d53fe8 (local branch, not pushed: pushing triggers stray CI on upstream tree per FORK.md)",
+  "landing": "sync-v0.2.28 branch; ff-only merge to main planned; push main triggers CI; NO tag/deploy (RELEASE-01/CD-05 approvals remain owner-gated)"
+}

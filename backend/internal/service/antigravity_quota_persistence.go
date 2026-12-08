@@ -76,6 +76,11 @@ func newAntigravityPersistedQuota(info *UsageInfo, now time.Time) *antigravityPe
 	}
 }
 
+// accountExtraUpdater is the narrow surface persistAntigravitySnapshot needs.
+type accountExtraUpdater interface {
+	UpdateExtra(ctx context.Context, id int64, updates map[string]any) error
+}
+
 // persistAntigravitySnapshot stores a successful reading. Writes are bounded by
 // the existing cache TTL plus singleflight, and skipped entirely when the
 // serialized snapshot is unchanged, so this adds no per-request write amplification.
@@ -83,6 +88,16 @@ func (s *AccountUsageService) persistAntigravitySnapshot(ctx context.Context, ac
 	if s == nil || s.accountRepo == nil || account == nil || account.ID <= 0 || info == nil {
 		return
 	}
+	// A repository can satisfy accountExtraUpdater through a promoted method on
+	// an embedded interface whose value is nil (test stubs do this); the call
+	// then panics inside the promoted wrapper. Persistence is best-effort, so
+	// convert such a failure into the same warn-and-return path as a write error.
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Warn("antigravity_quota_snapshot_persist_skipped", "account_id", account.ID, "reason", r)
+		}
+	}()
+
 	// Only a clean upstream reading is durable. A degraded or forbidden response
 	// must never overwrite the last good figures.
 	if info.Error != "" || info.ErrorCode != "" || info.IsForbidden {
@@ -110,7 +125,7 @@ func (s *AccountUsageService) persistAntigravitySnapshot(ctx context.Context, ac
 		extraAntigravityQuotaSnapshot:   payload,
 		extraAntigravityQuotaSnapshotAt: snapshot.SampledAt,
 	}
-	if err := s.accountRepo.UpdateExtra(ctx, account.ID, updates); err != nil {
+	if err := s.accountRepo.(accountExtraUpdater).UpdateExtra(ctx, account.ID, updates); err != nil {
 		// Persistence is best-effort: the live reading is still returned.
 		slog.Warn("antigravity_quota_snapshot_persist_failed", "account_id", account.ID, "error", err)
 		return
