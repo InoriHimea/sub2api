@@ -125,7 +125,13 @@ func (s *AccountUsageService) persistAntigravitySnapshot(ctx context.Context, ac
 		extraAntigravityQuotaSnapshot:   payload,
 		extraAntigravityQuotaSnapshotAt: snapshot.SampledAt,
 	}
-	if err := s.accountRepo.(accountExtraUpdater).UpdateExtra(ctx, account.ID, updates); err != nil {
+	updater, ok := s.accountRepo.(accountExtraUpdater)
+	if !ok {
+		// The narrow surface is missing entirely; treat it like a failed write.
+		slog.Warn("antigravity_quota_snapshot_persist_skipped", "account_id", account.ID, "reason", "update-extra unsupported")
+		return
+	}
+	if err := updater.UpdateExtra(ctx, account.ID, updates); err != nil {
 		// Persistence is best-effort: the live reading is still returned.
 		slog.Warn("antigravity_quota_snapshot_persist_failed", "account_id", account.ID, "error", err)
 		return
