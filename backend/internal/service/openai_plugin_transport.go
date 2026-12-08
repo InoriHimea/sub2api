@@ -27,6 +27,14 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 			return completeOpenAIHTTPDispatch(observation, response, err)
 		}
 	}
+	// Compress only what goes over the wire, after every step that reads or
+	// rewrites the body (including plugins) has run (upstream v0.2.28
+	// codex-request zstd). Compression runs on the dispatched request; the
+	// original caller's GetBody visibility stays governed by the deferred
+	// reset guard above (OBS-01).
+	if err := applyCodexRequestCompression(request, account); err != nil {
+		return completeOpenAIHTTPDispatch(observation, nil, err)
+	}
 	response, err := s.httpUpstream.Do(request, proxyURL, account.ID, account.Concurrency)
 	return completeOpenAIHTTPDispatch(observation, response, err)
 }
