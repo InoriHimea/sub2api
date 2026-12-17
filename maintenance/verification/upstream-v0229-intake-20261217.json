@@ -1,0 +1,100 @@
+{
+  "task": "SYNC-03 upstream v0.2.29 intake",
+  "date": "2026-12-17",
+  "tag": "v0.2.29",
+  "tag_commit": "b0d97176144fddc6e860a011bb43e10397650165",
+  "base": {
+    "previous_intake": "aa5d53fe81509314f371d53e3b3aa6495ac88b00 (v0.2.28, 2026-12-09)",
+    "commits_in_delta": 23,
+    "files_changed": 88,
+    "insertions": 5033,
+    "deletions": 268
+  },
+  "conflicts": [
+    {
+      "file": "backend/internal/service/openai_quota_auto_reset_config.go",
+      "resolution": "combine fork RESET-01a/b (threshold 0 disables window, auto_reset_credit_expire_hours) with upstream v0.2.29 per-window flags auto_reset_credit_5h_disabled/7d_disabled; Resolve folds threshold<=0 into Disabled5h/7d; normalize accepts both 0 threshold and disabled flags; CONDITION_REQUIRED also rejects both windows effectively disabled when enabled",
+      "verified": "focused unit tests pass including legacy zero-threshold disable, expire hours and both-disabled rejection"
+    },
+    {
+      "file": "backend/internal/service/openai_quota_auto_reset.go",
+      "resolution": "take upstream hardened evaluateAccount (finalizeWithoutRedeem closure, latest-state re-read, attempt-state copy); keep RESET-01b expiry-due trigger inserted after assessUsage and before finalizeWithoutRedeem; buildAssessment gates reset and auto-pause on !Disabled5h/7d && Threshold>0",
+      "verified": "focused auto-reset tests (60) pass; full unit suite passes"
+    },
+    {
+      "file": "backend/internal/service/openai_quota_auto_reset_test.go",
+      "resolution": "take upstream test file as base (v0.2.29 window-selection, mid-flight cancel, state preservation tests) and append adapted fork RESET-01a/b tests + merged both-disabled normalize test; add expire_hours to strip test",
+      "verified": "go test -tags=unit ./internal/service/ focused 60 passed; full suite pass"
+    },
+    {
+      "file": "frontend/src/components/account/EditAccountModal.vue",
+      "resolution": "take upstream checkbox window selection + 0.1-100 threshold validation; legacy saved threshold<=0 displays that window unchecked and migrates to *_disabled on save; threshold inputs min restored to 0.1",
+      "verified": "EditAccountModal.spec.ts 97 tests pass; full vitest 398 files/3378 tests pass; typecheck/build/eslint clean"
+    },
+    {
+      "file": "frontend/src/components/account/__tests__/EditAccountModal.spec.ts",
+      "resolution": "take upstream tests; add legacy zero-threshold account load/migration test",
+      "verified": "97 tests pass"
+    },
+    {
+      "file": "frontend/src/i18n/locales/en/admin/accounts.ts",
+      "resolution": "take upstream autoResetCredit strings (selected windows 0.1-100)",
+      "verified": "localeKeyCompleteness 3 tests pass"
+    },
+    {
+      "file": "frontend/src/i18n/locales/zh/admin/accounts.ts",
+      "resolution": "take upstream autoResetCredit strings (selected windows 0.1-100)",
+      "verified": "localeKeyCompleteness 3 tests pass"
+    }
+  ],
+  "semantic_checks": [
+    "GetHourlyUsage (HOUR-01) present in service/handler/repository",
+    "NewAdminAPIKeyHandler (ADMKEY-01) present",
+    "DefaultOverloadCooldownMinutes (ERR-429-529) present",
+    "account_pool_cooldown.go and capacity-shed Retry-After handling preserved (merge vs upstream diff present)",
+    "fork-release.yml publish job and build_release.py --provenance=false preserved (not touched by v0.2.29)",
+    "openai_gateway_forward.go combines fork OBS-01 wrapper with upstream GPT-6.3 normalization/ceiling (merge vs base diff contains both)",
+    "openai_gateway_scheduling.go keeps fork scheduling changes and applies upstream Disabled5h/7d auto-pause gating"
+  ],
+  "security_scan_context": {
+    "prior_failing_run": 49357508956,
+    "prior_failing_sha": "5512c612dbd59e751bb057cb112635db112c4da1",
+    "failure": "backend-security: GO-2026-7052 (net/http http2) and GO-2026-7051 (net/url idna) on Go 1.27.4 / x/net",
+    "upstream_fix": "a47c0f645 chore(deps): 升级 Go 至 1.27.5 与 golang.org/x/net 至 v0.64.0，修复 GO-2026-7052"
+  },
+  "migrations": {
+    "delta_vs_v0_2_28": 0,
+    "sql_count_v0_2_29": 306,
+    "sql_count_v0_2_27_production": 305,
+    "pending_vs_production_v0_2_27": [
+      "backend/migrations/243_ollama_cloud_channel_monitor_provider.sql"
+    ],
+    "note": "Migration 243 was introduced by the reviewed v0.2.28 intake (not deployed); next production window needs hash approval in each target deploy-profile.json."
+  },
+  "gates": {
+    "go_build": "exit 0",
+    "integration_e2e_compile": "CI= go test -tags='integration e2e' -run '^$' ./... exit 0 (no tests found)",
+    "golangci_lint": "golangci-lint run --timeout=30m: 0 issues",
+    "gofmt_touched": "clean",
+    "full_unit_suite": "go test -json -tags=unit -count=1 -p 1 ./... -timeout=1500s: exit 0, 61 packages pass, 32997 pass events, 0 fail",
+    "focused_auto_reset": "go test -tags=unit ./internal/service/ (auto-reset tests): 60 passed",
+    "frontend_vitest": "398 files / 3378 tests passed (NTFS copy D:/dev-cache/sub2api-v0229-verify)",
+    "frontend_typecheck": "vue-tsc --noEmit clean",
+    "frontend_build": "vite build success",
+    "frontend_eslint_changed": "exit 0"
+  },
+  "lock_update": {
+    "intake_commit": "b0d97176144fddc6e860a011bb43e10397650165",
+    "intake_date": "2026-12-17",
+    "nearest_release": "v0.2.29",
+    "commits_after_release": 0,
+    "go_version": "1.27.5"
+  },
+  "anchor": "upstream-main -> b0d97176144fddc6e860a011bb43e10397650165 (local branch only, not pushed)",
+  "ci": "pending push; main push triggers CI + Security Scan; NO tag/deploy inferred here",
+  "deployment_environment_blockers": {
+    "h3c56_hypervisor": "10.10.10.56:22 reachable (OpenSSH_for_Windows_9.5) but ED25519 host key SHA256:VaGakpG02aECeRiThlvMnDOSXf6asO1U44Jrd442kTU differs from pinned known_hosts_sub2api_deploy_hypervisor (SHA256:kULIMQ55...); original id_ed25519 publickey denied; owner confirmed host rebuild/rekey expected, key re-authorization pending",
+    "deploy_vm": "10.10.10.20 unreachable (destination host unreachable / ssh timeout) via hypervisor jump; CD-08 agent 40009729 offline",
+    "legacy_pending_deployment": "v0.2.27-1 gateway3 deployment result 43155457 (version 42074121) was left QUEUED/UNKNOWN on 2026-12-07 when agent went offline; reconcile before new release window"
+  }
+}
